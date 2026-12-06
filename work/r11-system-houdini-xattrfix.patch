@@ -1,0 +1,7 @@
+Candidate image preparation for isolated Android 11 only:
+
+Restore `security.selinux=u:object_r:system_lib_file:s0` on both
+`/system/lib/libhoudini.so` and `/system/lib64/libhoudini.so` after raw image
+copying.  The copied image otherwise boots with those files labeled
+`unlabeled`, generating zygote execute/map denials.  Do not replace the formal
+system image until the candidate has passed the full game stability gate.

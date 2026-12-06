@@ -1,0 +1,114 @@
+--- a/hw/display/virtio-gpu-rutabaga.c
++++ b/hw/display/virtio-gpu-rutabaga.c
+@@ -29,6 +29,24 @@ struct rutabaga_aio_data {
+     struct rutabaga_fence fence;
+ };
++
++/* Reuse candidate-only staging storage across RESOURCE_FLUSH calls. */
++static uint8_t *r11_partial_flush_staging;
++static size_t r11_partial_flush_staging_len;
++static QemuMutex r11_partial_flush_lock;
++static gsize r11_partial_flush_lock_initialized;
++
++static void r11_partial_flush_lock_init(void)
++{
++    if (g_once_init_enter(&r11_partial_flush_lock_initialized)) {
++        qemu_mutex_init(&r11_partial_flush_lock);
++        g_once_init_leave(&r11_partial_flush_lock_initialized, 1);
++    }
++}
++
++static uint8_t *r11_partial_flush_staging_reserve(size_t len)
++{
++    if (len > r11_partial_flush_staging_len) {
++        r11_partial_flush_staging = g_realloc(r11_partial_flush_staging, len);
++        r11_partial_flush_staging_len = len;
++    }
++    return r11_partial_flush_staging;
++}
+@@ -242,4 +242,8 @@ rutabaga_cmd_resource_flush(VirtIOGPU *g, struct virtio_gpu_ctrl_command *cmd)
+     struct rutabaga_transfer transfer = { 0 };
+     struct iovec transfer_iovec;
+     struct virtio_gpu_resource_flush rf;
++    uint32_t x, y, width, height;
++    uint32_t stride;
++    uint8_t *staging = NULL;
++    bool partial_readback;
++    bool partial_lock_held = false;
+     bool found = false;
+@@ -269,19 +273,53 @@ rutabaga_cmd_resource_flush(VirtIOGPU *g, struct virtio_gpu_ctrl_command *cmd)
+         return;
+     }
+ 
+-    transfer.x = 0;
+-    transfer.y = 0;
++    /* Candidate-only clipped readback; default behavior remains unchanged. */
++    partial_readback = g_getenv("GFXSTREAM_R11_PARTIAL_FLUSH") != NULL &&
++                       g_strcmp0(g_getenv("GFXSTREAM_R11_PARTIAL_FLUSH"), "1") == 0;
++    x = rf.r.x;
++    y = rf.r.y;
++    width = rf.r.width;
++    height = rf.r.height;
++    if (x > res->width || y > res->height) {
++        return;
++    }
++    width = MIN(width, res->width - x);
++    height = MIN(height, res->height - y);
++    if (width == 0 || height == 0) {
++        return;
++    }
++
++    transfer.x = partial_readback ? x : 0;
++    transfer.y = partial_readback ? y : 0;
+     transfer.z = 0;
+-    transfer.w = res->width;
+-    transfer.h = res->height;
++    transfer.w = partial_readback ? width : res->width;
++    transfer.h = partial_readback ? height : res->height;
+     transfer.d = 1;
+ 
+-    transfer_iovec.iov_base = pixman_image_get_data(res->image);
+-    transfer_iovec.iov_len = res->width * res->height * 4;
++    stride = pixman_image_get_stride(res->image);
++    if (partial_readback &&
++        (x != 0 || width != res->width || y != 0 || height != res->height)) {
++        size_t staging_len = (size_t)width * height * 4;
++        r11_partial_flush_lock_init();
++        qemu_mutex_lock(&r11_partial_flush_lock);
++        partial_lock_held = true;
++        staging = r11_partial_flush_staging_reserve(staging_len);
++        transfer_iovec.iov_base = staging;
++        transfer_iovec.iov_len = staging_len;
++    } else {
++        transfer_iovec.iov_base = pixman_image_get_data(res->image);
++        transfer_iovec.iov_len = (size_t)res->width * res->height * 4;
++    }
+ 
+     result = rutabaga_resource_transfer_read(vr->rutabaga, 0,
+                                              rf.resource_id, &transfer,
+                                              &transfer_iovec);
+     if (result) {
++        if (partial_lock_held) {
++            qemu_mutex_unlock(&r11_partial_flush_lock);
++        }
++        cmd->error = VIRTIO_GPU_RESP_ERR_UNSPEC;
++        return;
++    }
++
++    if (staging) {
++        uint8_t *dst = (uint8_t *)pixman_image_get_data(res->image);
++        for (uint32_t row = 0; row < height; row++) {
++            memcpy(dst + (size_t)(y + row) * stride + (size_t)x * 4,
++                   staging + (size_t)row * width * 4,
++                   (size_t)width * 4);
++        }
++    }
+    if (partial_readback) {
+        qemu_console_update(scanout->con, x, y, width, height);
+    } else {
+        qemu_console_update_full(scanout->con);
+    }
++    if (partial_lock_held) {
++        qemu_mutex_unlock(&r11_partial_flush_lock);
++    }
+ }

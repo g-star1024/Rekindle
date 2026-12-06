@@ -1,0 +1,6 @@
+LIBEGL_REKINDLE_1.0 {
+  global:
+    egl*;
+  local:
+    *;
+};

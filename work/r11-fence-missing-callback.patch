@@ -1,0 +1,12 @@
+Candidate-only gfxstream host fix for isolated Android 11:
+
+In `FrameBuffer::Impl::asyncWaitForGpuWithCb`, when
+`EmulatedEglFenceSync::getFromHandle()` cannot resolve a stale guest fence,
+invoke the supplied completion callback immediately instead of returning with
+the scanout request permanently pending.  This retires a stale buffer as
+already complete and prevents SurfaceFlinger from aborting while waiting for a
+nonexistent synchronization object.  Keep the existing rate-limited diagnostic
+log.
+
+This patch is not applied to the formal backend until long-run game and input
+tests pass.

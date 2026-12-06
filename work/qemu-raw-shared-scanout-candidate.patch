@@ -1,0 +1,8 @@
+Subject: [R11 candidate] add double-buffered raw shared-memory scanout
+
+This isolated candidate adds REKINDLE_R11_RAW_SHM=1 to qmp screendump. QEMU
+publishes x8r8g8b8 pixels into two slots in a mapped file and commits the
+slot/sequence with release stores. The Rekindle frame source validates the
+header and sequence before converting BGRX to RGBA. The feature is opt-in,
+does not alter the default PPM/raw paths, and must not be enabled until real
+game frame cadence, input round-trip, CPU and soak gates pass.

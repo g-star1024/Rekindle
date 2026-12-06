@@ -1,0 +1,75 @@
+--- a/system/GLESv2_enc/gl2_enc.cpp
++++ b/system/GLESv2_enc/gl2_enc.cpp
+@@ -1559,6 +1559,52 @@
+ 	}
+ }
+ 
++// gfxstream returns the active variable metadata, name and checksum as one
++// contiguous reply. Reading the individual fields separately waits on the
++// same virtio-gpu transfer buffer several times per reflection query.
++static bool readActiveVariableReply(IOStream* stream, ChecksumCalculator* checksum,
++                                    bool useChecksum, size_t checksumSize,
++                                    GLsizei* length, GLint* size, GLenum* type,
++                                    GLchar* name, size_t nameBytes) {
++    constexpr size_t kMaxNameBytes = 4096;
++    if (nameBytes > kMaxNameBytes || checksumSize > ChecksumCalculator::kMaxChecksumSize)
++        return false;
++    struct Field { void* destination; size_t bytes; };
++    const Field fields[] = {
++        {length, length ? sizeof(*length) : 0}, {size, size ? sizeof(*size) : 0},
++        {type, type ? sizeof(*type) : 0}, {name, nameBytes},
++    };
++    size_t payload = 0;
++    unsigned nonempty = 0;
++    for (const auto& field : fields) {
++        payload += field.bytes;
++        if (field.bytes) ++nonempty;
++    }
++    if (nonempty < 2) return false;
++
++    unsigned char reply[kMaxNameBytes + sizeof(*length) + sizeof(*size) +
++                        sizeof(*type) + ChecksumCalculator::kMaxChecksumSize];
++    if (!stream->readback(reply, payload + (useChecksum ? checksumSize : 0))) {
++        if (useChecksum) {
++            ALOGE("Truncated graphics reflection reply");
++            abort();
++        }
++        return true;
++    }
++    size_t offset = 0;
++    for (const auto& field : fields) {
++        if (!field.destination) continue;
++        memcpy(field.destination, reply + offset, field.bytes);
++        if (useChecksum) checksum->addBuffer(field.destination, field.bytes);
++        offset += field.bytes;
++    }
++    if (useChecksum && !checksum->validate(reply + payload, checksumSize)) {
++        ALOGE("Graphics reflection reply checksum mismatch");
++        abort();
++    }
++    return true;
++}
++
+ void glGetActiveAttrib_enc(void *self , GLuint program, GLuint index, GLsizei bufsize, GLsizei* length, GLint* size, GLenum* type, GLchar* name)
+ {
+ 
+@@ -1591,6 +1637,9 @@
+ 
+ 	if (useChecksum) checksumCalculator->addBuffer(buf, ptr-buf);
+ 	if (useChecksum) checksumCalculator->writeChecksum(ptr, checksumSize); ptr += checksumSize;
++
++	if (readActiveVariableReply(stream, checksumCalculator, useChecksum, checksumSize,
++	                            length, size, type, name, __size_name)) return;
+ 
+ 	if (length != NULL) {
+ 		stream->readback(length, __size_length);
+@@ -1652,6 +1701,9 @@
+ 
+ 	if (useChecksum) checksumCalculator->addBuffer(buf, ptr-buf);
+ 	if (useChecksum) checksumCalculator->writeChecksum(ptr, checksumSize); ptr += checksumSize;
++
++	if (readActiveVariableReply(stream, checksumCalculator, useChecksum, checksumSize,
++	                            length, size, type, name, __size_name)) return;
+ 
+ 	if (length != NULL) {
+ 		stream->readback(length, __size_length);

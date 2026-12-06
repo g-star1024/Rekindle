@@ -1,0 +1,60 @@
+--- a/host/vulkan/vk_decoder.cpp
++++ b/host/vulkan/vk_decoder.cpp
+@@ -30,9 +30,11 @@
+ 
+ #include "vk_decoder.h"
+ 
++#include <chrono>
+ #include <cstring>
+ #include <functional>
+ #include <optional>
++#include <thread>
+ #include <unordered_map>
+ 
+ #include "common/goldfish_vk_marshaling.h"
+@@ -162,7 +164,11 @@
+             }
+             if (seqnoPtr && !m_forSnapshotLoad) {
+                 {
+-                    while ((seqno - seqnoPtr->load(std::memory_order_seq_cst) != 1)) {
++                    unsigned spins = 0;
++                    std::optional<std::chrono::steady_clock::time_point> slowSince;
++                    bool reported = false;
++                    uint32_t completed;
++                    while (seqno - (completed = seqnoPtr->load(std::memory_order_seq_cst)) != 1) {
+                         if (shouldExit.load(std::memory_order_relaxed) ||
+                             (processResources && processResources->isGuestProcessDead())) {
+                             GFXSTREAM_WARNING(
+@@ -170,12 +176,32 @@
+                                 processName ? processName : "null", seqno,
+                                 gfxstream::base::getCurrentThreadId());
+                             return 0;
++                        }
++                        // Keep short handoffs fast. Long waits must still respect wire order.
++                        if (spins >= 256) {
++                            if (!slowSince) slowSince = std::chrono::steady_clock::now();
++                            if (!reported && std::chrono::steady_clock::now() - *slowSince >=
++                                                 std::chrono::seconds(1)) {
++                                GFXSTREAM_WARNING("R11 sequence wait process=%s stream=%p counter=%p "
++                                                  "opcode=%u wanted=%u completed=%u",
++                                                  processName ? processName : "unknown",
++                                                  static_cast<void*>(this), static_cast<void*>(seqnoPtr),
++                                                  opcode, seqno, completed);
++                                reported = true;
++                            }
++                            std::this_thread::sleep_for(std::chrono::microseconds(100));
++                            continue;
+                         }
++                        ++spins;
+ #if (defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64)))
+                         _mm_pause();
+ #elif (defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)))
+                         __asm__ __volatile__("pause;");
+ #endif
++                    }
++                    if (reported) {
++                        GFXSTREAM_WARNING("R11 sequence resumed stream=%p wanted=%u",
++                                          static_cast<void*>(this), seqno);
+                     }
+                     m_prevSeqno = seqno;
+                 }

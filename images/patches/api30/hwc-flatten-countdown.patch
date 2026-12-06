@@ -1,0 +1,16 @@
+diff --git a/compositor/DrmDisplayCompositor.cpp b/compositor/DrmDisplayCompositor.cpp
+index 0000000..0000000 100644
+--- a/compositor/DrmDisplayCompositor.cpp
++++ b/compositor/DrmDisplayCompositor.cpp
+@@ -697,8 +697,12 @@ int DrmDisplayCompositor::FlattenOnClient() {
+       if (!IsFlatteningNeeded()) {
+         if (flattening_state_ != FlatteningState::kClientDone) {
+           ALOGV("Flattening is not needed");
+           SetFlattening(FlatteningState::kNotNeeded);
+         }
++        // Avoid re-entering FlattenOnClient() on every VSync while the
++        // active composition still has fewer than two layers. The upstream
++        // countdown is only re-armed when a real frame is applied.
++        flatten_countdown_ = FLATTEN_COUNTDOWN_INIT;
+         return -EALREADY;
+       }

@@ -1,0 +1,7 @@
+prefix=/tmp/r11-mesa-sysroot
+libdir=${prefix}/lib
+
+Name: log
+Description: Android 11 liblog for Rekindle Mesa guest builds
+Version: 30
+Libs: -L${libdir} -llog

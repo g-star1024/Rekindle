@@ -1,0 +1,20 @@
+diff --git a/host/virtio_gpu_pipe.cpp b/host/virtio_gpu_pipe.cpp
+--- a/host/virtio_gpu_pipe.cpp
++++ b/host/virtio_gpu_pipe.cpp
+@@
+ #include <atomic>
++#include <chrono>
+ #include <cstring>
+ #include <limits>
++#include <thread>
+@@
+             if (result == RenderChannel::IoResult::Timeout ||
+                 result == RenderChannel::IoResult::TryAgain) {
++                // Optional short backoff for empty TransferFromHost polls.
++                // This prevents a guest poll storm from monopolizing a host
++                // core while preserving the default path for formal builds.
++                if (gfxstream::base::getEnvironmentVariable(
++                            "GFXSTREAM_R11_TRANSFER_BACKOFF") == "1") {
++                    std::this_thread::sleep_for(std::chrono::microseconds(200));
++                }
+                 continue;

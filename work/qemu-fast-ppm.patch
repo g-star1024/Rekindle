@@ -1,0 +1,12 @@
+REKINDLE-R11: candidate-only fast PPM output
+
+Target: ui/ui-qmp-cmds.c::ppm_save in the isolated QEMU source tree.
+
+When REKINDLE_R11_FAST_PPM=1, retain the existing pixman line conversion but
+pack all RGB rows into one contiguous buffer and issue one qio_channel write.
+The default row-by-row implementation remains unchanged when the variable is
+unset. This reduces per-row channel/write overhead without changing the P6
+format or pixel ordering.
+
+The app launch spec forwards REKINDLE_R11_FAST_PPM only when explicitly set in
+the candidate environment; the formal Android 11 profile leaves it unset.

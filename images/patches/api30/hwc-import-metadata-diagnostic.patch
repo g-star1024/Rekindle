@@ -1,0 +1,48 @@
+--- a/bufferinfo/legacy/BufferInfoMinigbm.cpp
++++ b/bufferinfo/legacy/BufferInfoMinigbm.cpp
+@@ -20,6 +20,8 @@
+ 
+ #include <xf86drm.h>
+ #include <xf86drmMode.h>
++#include <inttypes.h>
++#include <atomic>
+ 
+ #include "cros_gralloc_handle.h"
+ #include "utils/log.h"
+@@ -34,6 +36,7 @@
+   auto *gr_handle = (cros_gralloc_handle *)handle;
+   if (!gr_handle)
+     return -EINVAL;
++  static std::atomic<uint64_t> diag_seq{0};
+ 
+   bo->width = gr_handle->width;
+   bo->height = gr_handle->height;
+@@ -51,6 +54,16 @@
+     bo->pitches[i] = gr_handle->strides[i];
+     bo->offsets[i] = gr_handle->offsets[i];
+   }
++  uint64_t seq = diag_seq.fetch_add(1, std::memory_order_relaxed) + 1;
++  if ((seq & 127u) == 1u || bo->format == DRM_FORMAT_INVALID ||
++      gr_handle->num_planes <= 0 || gr_handle->num_planes > 4) {
++    ALOGI("R11_HWC_IMPORT seq=%" PRIu64 " w=%d h=%d hal=0x%x format=0x%x "
++          "planes=%d modifier=0x%" PRIx64 " fd0=%d stride0=%d offset0=%" PRIu64,
++          (uint64_t)seq, bo->width, bo->height, bo->hal_format, bo->format,
++          gr_handle->num_planes, (uint64_t)gr_handle->format_modifier,
++          gr_handle->fds[0], gr_handle->strides[0],
++          (uint64_t)gr_handle->offsets[0]);
++  }
+ 
+   return 0;
+ }
+--- a/drm/DrmFbImporter.cpp
++++ b/drm/DrmFbImporter.cpp
+@@ -80,6 +80,11 @@
+                                      DRM_MODE_FB_MODIFIERS);
+   }
+   if (err != 0) {
++    ALOGE("R11_HWC_ADDFB2_FAIL err=%d errno=%d w=%d h=%d format=0x%x "
++          "modifier=0x%" PRIx64 " fd0=%d stride0=%d offset0=%d",
++          err, errno, bo->width, bo->height, bo->format,
++          static_cast<uint64_t>(bo->modifiers[0]), bo->prime_fds[0],
++          bo->pitches[0], bo->offsets[0]);
+     ALOGE("could not create drm fb %d", err);

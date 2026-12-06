@@ -1,0 +1,52 @@
+diff --git a/include/hw/virtio/virtio-gpu.h b/include/hw/virtio/virtio-gpu.h
+--- a/include/hw/virtio/virtio-gpu.h
++++ b/include/hw/virtio/virtio-gpu.h
+@@
+ #include "qemu/queue.h"
++#include "qemu/timer.h"
+@@
+     QEMUBH *ctrl_bh;
++    QEMUTimer *r11_transfer_retry_timer;
++    bool r11_transfer_retry_pending;
+     QEMUBH *cursor_bh;
+diff --git a/hw/display/virtio-gpu.c b/hw/display/virtio-gpu.c
+--- a/hw/display/virtio-gpu.c
++++ b/hw/display/virtio-gpu.c
+@@
+ static void virtio_gpu_ctrl_bh(void *opaque)
+ {
+@@
+ }
++
++static void virtio_gpu_r11_transfer_retry(void *opaque)
++{
++    VirtIOGPU *g = opaque;
++    g->r11_transfer_retry_pending = false;
++    qemu_bh_schedule(g->ctrl_bh);
++}
+@@
+     g->ctrl_bh = virtio_bh_new_guarded(qdev, virtio_gpu_ctrl_bh, g);
++    g->r11_transfer_retry_timer = timer_new_ns(QEMU_CLOCK_HOST,
++                                               virtio_gpu_r11_transfer_retry, g);
+@@
+     g_clear_pointer(&g->ctrl_bh, qemu_bh_delete);
++    g_clear_pointer(&g->r11_transfer_retry_timer, timer_free);
+diff --git a/hw/display/virtio-gpu-rutabaga.c b/hw/display/virtio-gpu-rutabaga.c
+--- a/hw/display/virtio-gpu-rutabaga.c
++++ b/hw/display/virtio-gpu-rutabaga.c
+@@
+     result = rutabaga_resource_transfer_read(vr->rutabaga, t3d.hdr.ctx_id,
+                                              t3d.resource_id, &transfer, NULL);
++    if ((result == EAGAIN || result == -EAGAIN || result == 35 || result == -35) &&
++        g_getenv("REKINDLE_R11_TRANSFER_REQUEUE") &&
++        g_strcmp0(g_getenv("REKINDLE_R11_TRANSFER_REQUEUE"), "1") == 0) {
++        /* Leave the command at cmdq head and retry from a host timer. */
++        if (!g->r11_transfer_retry_pending) {
++            g->r11_transfer_retry_pending = true;
++            timer_mod_ns(g->r11_transfer_retry_timer,
++                         qemu_clock_get_ns(QEMU_CLOCK_HOST) + 1000000);
++        }
++        return;
++    }
+     CHECK(!result, cmd);
+ }

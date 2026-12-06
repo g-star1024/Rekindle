@@ -1,0 +1,7 @@
+prefix=/tmp/r11-gfxstream-astc-linear-lib
+libdir=${prefix}
+
+Name: gfxstream_backend
+Description: Isolated Android 11 gfxstream backend experiment
+Version: 0.1.2
+Libs: -L${libdir} -lgfxstream_backend

@@ -1,0 +1,9 @@
+prefix=/tmp/r11-mesa-sysroot
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: nativewindow
+Description: Android 11 libnativewindow for Rekindle Mesa guest builds
+Version: 30
+Libs: -L${libdir} -lnativewindow
+Cflags: -I${includedir}

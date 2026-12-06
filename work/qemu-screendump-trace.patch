@@ -1,0 +1,8 @@
+REKINDLE-R11: candidate-only screendump stage timing
+
+Target: ui/ui-qmp-cmds.c::qmp_screendump in the isolated QEMU source tree.
+
+When REKINDLE_R11_SCREEN_TRACE=1, the first 80 screendump calls log elapsed
+microseconds after console update wait, image acquisition, and PPM write. The
+default path and output are unchanged when the variable is unset. This is a
+diagnostic patch only and is not enabled by the formal Android 11 launcher.

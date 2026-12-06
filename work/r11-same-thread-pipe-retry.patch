@@ -1,0 +1,28 @@
+# Candidate patch for qemu-intel-mac-full-20261125 (not deployed)
+#
+# Goal: keep a PIPE TransferRead command at the virtio-gpu cmdq head when the
+# gfxstream backend returns any nonzero transient status (the FFI may expose
+# errno with inconsistent sign), and retry only after the existing
+# virtio_gpu_rutabaga_gl_flushed() callback. This preserves guest fence order,
+# avoids worker-thread access to gfxstream/EGL state, and does not fabricate a
+# completed fence.
+#
+# Source edits made in the isolated tree:
+#   include/hw/virtio/virtio-gpu.h
+#     struct virtio_gpu_ctrl_command { bool r11_retry_pending; }
+#   hw/display/virtio-gpu.c
+#     virtio_gpu_process_cmdq() breaks with the command still queued when the
+#     candidate retry bit is set.
+#   hw/display/virtio-gpu-rutabaga.c
+#     REKINDLE_R11_QEMU_PIPE_RETRY=1 gates the behavior; any nonzero
+#     rutabaga_resource_transfer_read() result sets r11_retry_pending and
+#     returns (candidate-only until the errno contract is fixed).
+#
+# This patch is intentionally candidate-only. It requires a full QEMU configure
+# and build before any runtime A/B; the formal backend remains unchanged.
+# Current source also contains an experimental 1 ms realtime timer backoff for
+# retry scheduling; long-run A/B showed queue accumulation and it is not safe
+# for promotion without a fence-completion gate and retry cap.
+# The current candidate additionally limits parked retries to one per GPU
+# instance; this reduced RSS in a short run but did not clear the PIPE producer
+# deadlock.

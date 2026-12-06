@@ -1,0 +1,70 @@
+--- a/host/gl/glestranslator/common/gles_context.cpp
++++ b/host/gl/glestranslator/common/gles_context.cpp
+@@ -2948,6 +2948,19 @@
+     // restriction may be lifted in future EGL revisions.
+     // copy the draw buffer to a texture.
+ 
++    // Internal storage allocation must not treat a null data pointer as an
++    // offset into an application-owned pixel unpack buffer.
++    auto allocateBlitTexture = [&](GLint storageFormat, GLenum pixelFormat) {
++        GLint unpackBuffer = 0;
++        if (m_pixelUnpackBuffer) {
++            gl.glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer);
++            gl.glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++        }
++        gl.glTexImage2D(GL_TEXTURE_2D, 0, storageFormat, width, height, 0,
++                        pixelFormat, GL_UNSIGNED_BYTE, nullptr);
++        if (unpackBuffer) gl.glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
++    };
++
+     GLint read_iformat = m_defaultFBOColorFormat;
+     GLint read_format = baseFormatOfInternalFormat(read_iformat);
+ 
+@@ -2955,8 +2968,7 @@
+         read_iformat == GL_RGB10_A2) {
+         // Is not a blittable format. Just create the texture for now to
+         // make image blit state consistent.
+-        gl.glTexImage2D(GL_TEXTURE_2D, 0, sizedInternalFormat, width, height, 0,
+-                baseFormatOfInternalFormat(internalFormat), GL_UNSIGNED_BYTE, 0);
++        allocateBlitTexture(sizedInternalFormat, baseFormatOfInternalFormat(internalFormat));
+         return false;
+     }
+ 
+@@ -2968,8 +2980,7 @@
+         m_blitState.height = height;
+         m_blitState.internalFormat = internalFormat;
+ 
+-        gl.glTexImage2D(GL_TEXTURE_2D, 0,
+-                        read_iformat, width, height, 0, read_format, GL_UNSIGNED_BYTE, 0);
++        allocateBlitTexture(read_iformat, read_format);
+         if (m_blitState.samples > 0) {
+             gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_blitState.resolveFbo);
+             gl.glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+@@ -2982,20 +2993,25 @@
+         gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+     }
+ 
++    gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, m_defaultFBO);
++    // Posting the window needs its color attachment even when the guest has
++    // disabled pixel reads on its default framebuffer.
++    const bool restoreReadNone = m_defaultFBOReadBuffer == GL_NONE;
++    if (restoreReadNone) gl.glReadBuffer(GL_COLOR_ATTACHMENT0);
++
+     if (m_blitState.samples > 0) {
+         // Resolve MSAA
+         GLint rWidth = m_defaultFBOWidth;
+         GLint rHeight = m_defaultFBOHeight;
+-        gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, m_defaultFBO);
+         gl.glBindTexture(GL_TEXTURE_2D, 0);
+         gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_blitState.resolveFbo);
+         gl.glBlitFramebuffer(0, 0, rWidth, rHeight, 0, 0, rWidth, rHeight,
+                 GL_COLOR_BUFFER_BIT, GL_NEAREST);
+         gl.glBindTexture(GL_TEXTURE_2D, m_blitState.tex);
+     } else {
+-        gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, m_defaultFBO);
+         gl.glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+     }
++    if (restoreReadNone) gl.glReadBuffer(GL_NONE);
+     return true;
+ }
+ 

@@ -1,0 +1,50 @@
+--- a/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
+@@ -461,8 +461,10 @@
+     return s;
+ }
+ 
++// EGL also calls these helpers with a current GLES 1.x context. They only use
++// the shared host dispatcher; the public GL entry points validate their API.
+ static GLsync internal_glFenceSync(GLenum condition, GLbitfield flags) {
+-    GET_CTX_V2_RET(0);
++    GET_CTX_RET(0);
+     if (!ctx->dispatcher().glFenceSync) {
+         ctx->dispatcher().glFinish();
+         return (GLsync)0x42;
+@@ -472,7 +474,7 @@
+ }
+ 
+ static GLenum internal_glClientWaitSync(GLsync wait_on, GLbitfield flags, GLuint64 timeout) {
+-    GET_CTX_V2_RET(GL_WAIT_FAILED);
++    GET_CTX_RET(GL_WAIT_FAILED);
+     if (!ctx->dispatcher().glFenceSync) {
+         return GL_ALREADY_SIGNALED;
+     }
+@@ -481,7 +483,7 @@
+ }
+ 
+ static void internal_glWaitSync(GLsync wait_on, GLbitfield flags, GLuint64 timeout) {
+-    GET_CTX_V2();
++    GET_CTX();
+     if (!ctx->dispatcher().glFenceSync) {
+         return;
+     }
+@@ -489,7 +491,7 @@
+ }
+ 
+ static void internal_glDeleteSync(GLsync to_delete) {
+-    GET_CTX_V2();
++    GET_CTX();
+     if (!ctx->dispatcher().glFenceSync) {
+         return;
+     }
+@@ -497,7 +499,7 @@
+ }
+ 
+ static void internal_glGetSynciv(GLsync sync, GLenum pname, GLsizei bufsize, GLsizei *length, GLint *values) {
+-    GET_CTX_V2();
++    GET_CTX();
+     if (!ctx->dispatcher().glGetSynciv) {
+         if ((long unsigned)bufsize < sizeof(GLint)) return;
+         switch (pname) {

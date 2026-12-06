@@ -1,0 +1,38 @@
+--- a/src/gfxstream/guest/GoldfishAddressSpace/AddressSpaceStream.cpp
++++ b/src/gfxstream/guest/GoldfishAddressSpace/AddressSpaceStream.cpp
+@@ -454,10 +454,32 @@
+     uint32_t currAvailRead =
+         ring_buffer_available_read(m_context.to_host, 0);
+ 
++    if (!currAvailRead)
++        return;
++
++    // Keep responding promptly to short waits. Let other guest threads run
++    // when the host has made no progress draining this stream's command ring.
++    static const bool adaptiveWait = [] {
++        const char* setting = getenv("GFXSTREAM_R11_TYPE1_WAIT");
++        return setting && strcmp(setting, "1") == 0;
++    }();
++    constexpr unsigned kUnchangedPolls = 8;
++    unsigned unchanged = 0;
+     while (currAvailRead) {
+-        backoff();
+-        ring_buffer_yield();
+-        currAvailRead = ring_buffer_available_read(m_context.to_host, 0);
++        if (adaptiveWait && unchanged == kUnchangedPolls) {
++            usleep(50);
++        } else {
++            backoff();
++            ring_buffer_yield();
++        }
++        const uint32_t next = ring_buffer_available_read(m_context.to_host, 0);
++        if (adaptiveWait) {
++            if (next != currAvailRead)
++                unchanged = 0;
++            else if (unchanged < kUnchangedPolls)
++                ++unchanged;
++        }
++        currAvailRead = next;
+         if (isInError()) {
+             return;
+         }

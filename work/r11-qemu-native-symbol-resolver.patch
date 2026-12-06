@@ -1,0 +1,33 @@
+diff --git a/hw/display/virtio-gpu-rutabaga.c b/hw/display/virtio-gpu-rutabaga.c
+--- a/hw/display/virtio-gpu-rutabaga.c
++++ b/hw/display/virtio-gpu-rutabaga.c
+@@
+ struct rutabaga_aio_data {
+     struct VirtIOGPURutabaga *vr;
+     struct rutabaga_fence fence;
+ };
++
++static void *r11_gfxstream_symbol(const char *name)
++{
++    void *symbol = dlsym(RTLD_DEFAULT, name);
++    if (symbol) return symbol;
++    const char *explicit_path = g_getenv("REKINDLE_R11_GFXSTREAM_BACKEND");
++    const char *candidates[] = { explicit_path, "libgfxstream_backend.dylib", NULL };
++    for (size_t i = 0; candidates[i]; ++i) {
++        if (!candidates[i] || !*candidates[i]) continue;
++        void *handle = dlopen(candidates[i], RTLD_LAZY | RTLD_NOLOAD);
++        if (!handle) handle = dlopen(candidates[i], RTLD_LAZY | RTLD_LOCAL);
++        if (handle && (symbol = dlsym(handle, name))) return symbol;
++    }
++    return NULL;
++}
+@@
+-            r11_read_metal_texture = (bool (*)(uint32_t, void *, uint32_t, uint32_t, uint32_t))dlsym(
+-                RTLD_DEFAULT, "r11_gfxstream_resource_read_metal_texture");
++            r11_read_metal_texture = (bool (*)(uint32_t, void *, uint32_t, uint32_t, uint32_t))
++                r11_gfxstream_symbol("r11_gfxstream_resource_read_metal_texture");
+@@
+-            r11_publish_iosurface = (bool (*)(uint32_t, uint32_t, uint32_t, uint64_t))dlsym(
+-                RTLD_DEFAULT, "r11_gfxstream_resource_publish_iosurface");
++            r11_publish_iosurface = (bool (*)(uint32_t, uint32_t, uint32_t, uint64_t))
++                r11_gfxstream_symbol("r11_gfxstream_resource_publish_iosurface");

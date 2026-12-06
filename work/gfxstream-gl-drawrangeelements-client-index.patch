@@ -1,0 +1,29 @@
+diff --git a/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp b/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
+--- a/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp
+@@
+ GL_APICALL void GL_APIENTRY glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid * indices) {
+     GET_CTX_V2();
+     SET_ERROR_IF(count < 0,GL_INVALID_VALUE)
+     SET_ERROR_IF(!(GLESv2Validate::drawMode(mode) && GLESv2Validate::drawType(type)),GL_INVALID_ENUM);
+ 
+-    if (ctx->isBindedBuffer(GL_ELEMENT_ARRAY_BUFFER) &&
+-        ctx->vertexAttributesBufferBacked()) {
+-        s_glDrawPre(ctx, mode, type);
+-        ctx->dispatcher().glDrawRangeElements(mode, start, end, count, type, indices);
+-        s_glDrawPost(ctx, mode);
+-    } else {
+-        ctx->drawWithEmulations(
+-                GLESv2Context::DrawCallCmd::RangeElements,
+-                mode, 0 /* first (unused) */, count, type, indices, 0 /* primcount (unused) */,
+-                start, end);
+-    }
++    // The decoder supplies client index bytes for this entry point. Offset
++    // element-buffer calls use glDrawRangeElementsOffsetAEMU. Always upload
++    // client indices so a stale host VAO IBO cannot reinterpret the pointer
++    // as an element-buffer offset and raise GL_INVALID_OPERATION.
++    ctx->drawWithEmulations(
++            GLESv2Context::DrawCallCmd::RangeElements,
++            mode, 0 /* first (unused) */, count, type, indices, 0 /* primcount (unused) */,
++            start, end);
+ }

@@ -1,0 +1,11 @@
+# Candidate-only Android 11 ADB TCP recovery.
+# vendor_init is denied shell_prop on the patched image; re-enter init domain
+# before changing the service property and restarting adbd. This file must be
+# injected into an isolated vendor image only; formal/default images remain
+# unchanged.
+on boot
+    exec u:r:init:s0 -- /system/bin/setprop service.adb.listen_addrs tcp:5555
+    exec u:r:init:s0 -- /system/bin/setprop service.adb.tcp.port 5555
+    exec u:r:init:s0 -- /system/bin/setprop ctl.stop adbd
+    exec u:r:init:s0 -- /system/bin/setprop ctl.start adbd
+    start adbd

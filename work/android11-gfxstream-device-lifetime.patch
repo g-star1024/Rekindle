@@ -1,0 +1,69 @@
+--- a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
++++ b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+@@ -628,35 +628,42 @@
+             }
+         }
+     }
+-    if (result == VK_SUCCESS) {
+-        struct vk_device_dispatch_table dispatch_table;
+-        memset(&dispatch_table, 0, sizeof(struct vk_device_dispatch_table));
+-        vk_device_dispatch_table_from_entrypoints(&dispatch_table, &gfxstream_vk_device_entrypoints,
+-                                                  false);
++    if (result != VK_SUCCESS) {
++        vk_free(pMesaAllocator, gfxstream_device);
++        return result;
++    }
++
++    struct vk_device_dispatch_table dispatch_table = {};
++    vk_device_dispatch_table_from_entrypoints(&dispatch_table, &gfxstream_vk_device_entrypoints,
++                                              false);
+ #if !DETECT_OS_FUCHSIA
+-        vk_device_dispatch_table_from_entrypoints(&dispatch_table, &wsi_device_entrypoints, false);
++    vk_device_dispatch_table_from_entrypoints(&dispatch_table, &wsi_device_entrypoints, false);
+ #endif
+ 
+-        result = vk_device_init(&gfxstream_device->vk, &gfxstream_physicalDevice->vk,
+-                                &dispatch_table, pCreateInfo, pMesaAllocator);
+-    }
+-    if (result == VK_SUCCESS) {
+-        gfxstream_device->physical_device = gfxstream_physicalDevice;
+-        // TODO: Initialize cmd_dispatch for emulated secondary command buffer support?
+-        gfxstream_device->vk.command_dispatch_table = &gfxstream_device->cmd_dispatch;
+-        *pDevice = gfxstream_vk_device_to_handle(gfxstream_device);
+-    } else {
++    result = vk_device_init(&gfxstream_device->vk, &gfxstream_physicalDevice->vk,
++                            &dispatch_table, pCreateInfo, pMesaAllocator);
++    if (result != VK_SUCCESS) {
++        auto vkEnc = gfxstream::vk::ResourceTracker::getThreadLocalEncoder();
++        vkEnc->vkDestroyDevice(gfxstream_device->internal_object, pAllocator, true /* do lock */);
+         vk_free(pMesaAllocator, gfxstream_device);
+-    }
+-
+-    if (result == VK_SUCCESS) {
+-        result = gfxstream_vk_device_queue_family_init(gfxstream_device, pCreateInfo);
+-    }
+-    if (result == VK_SUCCESS) {
++        return result;
++    }
++
++    gfxstream_device->physical_device = gfxstream_physicalDevice;
++    // TODO: Initialize cmd_dispatch for emulated secondary command buffer support?
++    gfxstream_device->vk.command_dispatch_table = &gfxstream_device->cmd_dispatch;
++    result = gfxstream_vk_device_queue_family_init(gfxstream_device, pCreateInfo);
++    if (result == VK_SUCCESS)
+         result = gfxstream_vk_device_init_queues(gfxstream_device, pCreateInfo);
+-    }
+-
+-    return result;
++
++    VkDevice device = gfxstream_vk_device_to_handle(gfxstream_device);
++    if (result != VK_SUCCESS) {
++        gfxstream_vk_DestroyDevice(device, pAllocator);
++        return result;
++    }
++
++    *pDevice = device;
++    return VK_SUCCESS;
+ }
+ 
+ void gfxstream_vk_DestroyDevice(VkDevice device, const VkAllocationCallbacks* pAllocator) {

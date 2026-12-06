@@ -1,0 +1,81 @@
+--- a/host/render_thread.cpp
++++ b/host/render_thread.cpp
+@@ -17,6 +17,10 @@
+ 
+ #include <assert.h>
+ #include <cstring>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <unordered_map>
+ #include <string.h>
+ #ifndef _WIN32
+ #include <unistd.h>
+@@ -41,6 +45,43 @@
+ #include "vulkan/vk_decoder_context.h"
+ 
+ namespace gfxstream {
++
++// Optional command counts for an isolated guest. Read only completed GLES or
++// renderControl packet headers. No arguments, pixels, or shader text are read.
++static void countCompletedCommands(uint64_t contextId, const void* buffer, size_t size) {
++    static const bool enabled = [] {
++        const char* flag = std::getenv("GFXSTREAM_R11_PROFILE_OPCODES");
++        return flag && std::strcmp(flag, "1") == 0;
++    }();
++    if (!enabled) return;
++
++    using Clock = std::chrono::steady_clock;
++    thread_local std::unordered_map<uint32_t, unsigned> counts;
++    thread_local auto started = Clock::now();
++    auto bytes = static_cast<const uint8_t*>(buffer);
++    while (size >= 2 * sizeof(uint32_t)) {
++        uint32_t opcode, packetSize;
++        std::memcpy(&opcode, bytes, sizeof(opcode));
++        std::memcpy(&packetSize, bytes + sizeof(opcode), sizeof(packetSize));
++        if (packetSize < 2 * sizeof(uint32_t) || packetSize > size) return;
++        ++counts[opcode];
++        bytes += packetSize;
++        size -= packetSize;
++    }
++    const auto now = Clock::now();
++    const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(now - started).count();
++    if (millis < 1000) return;
++    for (const auto& entry : counts) {
++        if (entry.second >= 8) {
++            std::fprintf(stderr, "R11_GFX_COUNT context=%llu opcode=%u count=%u elapsed_ms=%lld\n",
++                         static_cast<unsigned long long>(contextId), entry.first, entry.second,
++                         static_cast<long long>(millis));
++        }
++    }
++    counts.clear();
++    started = now;
++}
++
+ namespace host {
+ 
+ using gfxstream::base::AutoLock;
+@@ -556,6 +597,7 @@
+                             readBuf.buf(), readBuf.validData(), ioStream, &checksumCalc);
+                     if (last > 0) {
+                         progress = true;
++                        countCompletedCommands(mContextId, readBuf.buf(), last);
+                         readBuf.consume(last);
+                     }
+                 }
+@@ -570,6 +612,7 @@
+ 
+                     if (last > 0) {
+                         progress = true;
++                        countCompletedCommands(mContextId, readBuf.buf(), last);
+                         readBuf.consume(last);
+                     }
+                 }
+@@ -586,6 +629,7 @@
+                 last = tInfo->m_rcDec.decode(readBuf.buf(), readBuf.validData(),
+                                             ioStream, &checksumCalc);
+                 if (last > 0) {
++                    countCompletedCommands(mContextId, readBuf.buf(), last);
+                     readBuf.consume(last);
+                     progress = true;
+                 }

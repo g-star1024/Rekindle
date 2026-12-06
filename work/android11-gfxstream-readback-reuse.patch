@@ -1,0 +1,39 @@
+diff --git a/host/color_buffer.cpp b/host/color_buffer.cpp
+index df6ae21..5a54ddd 100644
+--- a/host/color_buffer.cpp
++++ b/host/color_buffer.cpp
+@@ -128,6 +128,11 @@ class ColorBuffer::Impl : public LazySnapshotObj<ColorBuffer::Impl> {
+     // If Vk emulation is enabled.
+     std::unique_ptr<ColorBufferVk> mColorBufferVk;
+ 
++    // Retain capacity across scanout rotations.  The VK->CPU->GL path is
++    // synchronous, so reallocating a full 1920x1080 frame for every flush
++    // needlessly adds allocator and zero-fill work without changing ordering.
++    std::vector<uint8_t> mVkReadbackContents;
++
+     bool mGlAndVkAreSharingExternalMemory = false;
+     bool mGlTexDirty = false;
+ 
+@@ -467,18 +472,18 @@ bool ColorBuffer::Impl::flushFromVk() {
+     if (mGlAndVkAreSharingExternalMemory) {
+         return true;
+     }
+-    std::vector<uint8_t> contents;
+-    if (!mColorBufferVk->readToBytes(&contents)) {
++    if (!mColorBufferVk->readToBytes(&mVkReadbackContents)) {
+         GFXSTREAM_ERROR("Failed to get VK contents for ColorBuffer:%d", mHandle);
+         return false;
+     }
+ 
+-    if (contents.empty()) {
++    if (mVkReadbackContents.empty()) {
+         return false;
+     }
+ 
+ #if GFXSTREAM_ENABLE_HOST_GLES
+-    if (!mColorBufferGl->replaceContents(contents.data(), contents.size())) {
++    if (!mColorBufferGl->replaceContents(mVkReadbackContents.data(),
++                                         mVkReadbackContents.size())) {
+         GFXSTREAM_ERROR("Failed to set GL contents for ColorBuffer:%d", mHandle);
+         return false;
+     }

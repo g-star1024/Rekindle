@@ -1,0 +1,14 @@
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@
+ VG_EXPORT uint32_t r11_gfxstream_last_posted_color_buffer() {
+     auto* fb = FrameBuffer::getFB();
+     return fb ? fb->getLastPostedColorBuffer() : 0;
+ }
++
++/* ABI compatibility for the QEMU Metal presenter.  The native-clean backend
++ * tracks the stronger posted ColorBuffer signal; expose it under the older
++ * last-presented name so the presenter consumes the actual publication point. */
++VG_EXPORT uint32_t r11_gfxstream_last_presented_resource() {
++    return r11_gfxstream_last_posted_color_buffer();
++}

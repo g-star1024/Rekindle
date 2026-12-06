@@ -1,0 +1,16 @@
+diff --git a/host/vulkan/vulkan_dispatch.cpp b/host/vulkan/vulkan_dispatch.cpp
+--- a/host/vulkan/vulkan_dispatch.cpp
++++ b/host/vulkan/vulkan_dispatch.cpp
+@@
+ #include "gfxstream/common/logging.h"
+ 
++#include <cstdlib>
+ #include <sstream>
+@@
+-            // MVK_CONFIG_USE_MTLHEAP is required for VK_EXT_external_memory_metal
+-            gfxstream::base::setEnvironmentVariable("MVK_CONFIG_USE_MTLHEAP", "1");
++            // Preserve an explicit launcher value; Android 11 uses 2 for the
++            // external-memory-metal path. Default to 2 when none was provided.
++            if (!std::getenv("MVK_CONFIG_USE_MTLHEAP")) {
++                gfxstream::base::setEnvironmentVariable("MVK_CONFIG_USE_MTLHEAP", "2");
++            }

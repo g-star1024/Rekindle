@@ -1,0 +1,16 @@
+REKINDLE-R11: candidate-only asynchronous HMP screendump
+
+Target: ui/ui-qmp-cmds.c in the isolated QEMU source tree.
+
+Behavior:
+- Guard the path with REKINDLE_R11_ASYNC_SCREEN_DUMP=1.
+- Snapshot the current pixman image while the QMP coroutine owns it.
+- Return the HMP prompt immediately after scheduling a detached worker.
+- Worker writes PPM/PNG to a unique .r11tmp file and atomically renames it
+  to the requested filename; failed writes remove the temporary file.
+- The existing synchronous screendump path remains unchanged when the
+  variable is unset.
+
+The implementation is intentionally candidate-only. It must not be enabled
+until the isolated client passes frame integrity, input round-trip, CPU and
+long-run stability gates.

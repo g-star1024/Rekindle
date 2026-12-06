@@ -1,0 +1,56 @@
+diff --git a/host/virtio_gpu_resource.h b/host/virtio_gpu_resource.h
+--- a/host/virtio_gpu_resource.h
++++ b/host/virtio_gpu_resource.h
+@@
++#include <future>
+@@
++    // Candidate-only double-buffered scanout readback state.
++    struct AsyncReadbackState {
++        std::vector<char> buffer;
++        std::future<void> future;
++    };
++    std::shared_ptr<AsyncReadbackState> mAsyncReadback =
++        std::make_shared<AsyncReadbackState>();
+diff --git a/host/virtio_gpu_resource.cpp b/host/virtio_gpu_resource.cpp
+--- a/host/virtio_gpu_resource.cpp
++++ b/host/virtio_gpu_resource.cpp
+@@
++VirtioGpuResource::~VirtioGpuResource() {
++    if (mAsyncReadback && mAsyncReadback->future.valid()) {
++        mAsyncReadback->future.wait();
++    }
++}
+@@
++    // GFXSTREAM_R11_ASYNC_DROP_READBACK=1 queues the next full read into a
++    // private buffer and returns the last complete frame while it is busy.
++    // A ready future is swapped atomically at the resource level; QEMU never
++    // observes a partially written buffer. The first frame remains synchronous.
++    static const bool asyncDropReadback = [] {
++        return gfxstream::base::getEnvironmentVariable(
++                   "GFXSTREAM_R11_ASYNC_DROP_READBACK") == "1";
++    }();
++    if (asyncDropReadback && mColorBufferReadCount != 0) {
++        if (mAsyncReadback->future.valid()) {
++            if (mAsyncReadback->future.wait_for(std::chrono::seconds(0)) !=
++                std::future_status::ready) return 0;
++            mAsyncReadback->future.get();
++            if (mAsyncReadback->buffer.size() == requiredSize) {
++                mLinear.swap(mAsyncReadback->buffer);
++                mLastColorBufferReadUs = gfxstream::base::getHighResTimeUs();
++                ++mColorBufferReadCount;
++                mColorBufferReadbackDirty = false;
++            }
++        }
++        mAsyncReadback->buffer.resize(requiredSize);
++        const auto handle = mCreateArgs->handle;
++        const auto readFormat = *formatOpt;
++        const uint32_t readWidth = mCreateArgs->width;
++        const uint32_t readHeight = mCreateArgs->height;
++        mAsyncReadback->future = std::async(std::launch::async,
++            [this, handle, readFormat, readWidth, readHeight] {
++                FrameBuffer::getFB()->readColorBuffer(
++                    handle, 0, 0, readWidth, readHeight, readFormat,
++                    mAsyncReadback->buffer.data(), mAsyncReadback->buffer.size());
++            });
++        return 0;
++    }

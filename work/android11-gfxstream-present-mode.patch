@@ -1,0 +1,34 @@
+--- /tmp/gfxstream-src-MiHsRh/host/vulkan/swap_chain_state_vk.cpp	2026-11-20 01:41:37
++++ /tmp/r11-complete-src-20261123/host/vulkan/swap_chain_state_vk.cpp	2026-11-23 16:48:48
+@@ -20,6 +20,7 @@
+ #include <unordered_set>
+ 
+ #include "gfxstream/common/logging.h"
++#include "gfxstream/system/System.h"
+ #include "vk_utils.h"
+ 
+ namespace gfxstream {
+@@ -289,7 +290,23 @@
+     VK_CHECK(vk.vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface,
+                                                           &presentModeCount, presentModes_.data()));
+     std::unordered_set<VkPresentModeKHR> presentModes(presentModes_.begin(), presentModes_.end());
++    // FIFO is the portable default, but it can add a full display interval of
++    // latency on MoltenVK.  Native-composition experiments may opt into a
++    // non-blocking mode; fall back to FIFO whenever the surface does not
++    // advertise the requested mode.
+     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
++    const std::string requestedPresentMode =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_PRESENT_MODE");
++    if (requestedPresentMode == "mailbox" &&
++        presentModes.count(VK_PRESENT_MODE_MAILBOX_KHR)) {
++        presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
++    } else if (requestedPresentMode == "immediate" &&
++               presentModes.count(VK_PRESENT_MODE_IMMEDIATE_KHR)) {
++        presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
++    }
++    GFXSTREAM_INFO("Swapchain present mode: requested='%s', selected='%s'",
++                   requestedPresentMode.empty() ? "fifo" : requestedPresentMode.c_str(),
++                   string_VkPresentModeKHR(presentMode));
+     if (!presentModes.count(VK_PRESENT_MODE_FIFO_KHR)) {
+         GFXSTREAM_ERROR("Failed to create swapchain: FIFO present mode not supported.");
+         return std::nullopt;

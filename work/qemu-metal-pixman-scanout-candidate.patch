@@ -1,0 +1,9 @@
+# Candidate-only QEMU UI change (source: /private/tmp/qemu-intel-mac-full-20261125/ui/metal-virtio-gpu.c)
+#
+# When GFXSTREAM_R11_METAL_PIXMAN_SCANOUT=1, the custom Metal virtio-gpu
+# presenter consumes the rutabaga resource's pixman image instead of its guest
+# iovec.  RESOURCE_FLUSH populates the pixman image through
+# rutabaga_resource_transfer_read(); the guest iovec can remain stale, which
+# explains ADB/game pixels versus desktop/QMP Pixel frame divergence.
+# Default remains disabled until a game-scene A/B passes input, CPU and long-run
+# stability gates.

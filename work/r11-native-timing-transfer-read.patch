@@ -1,0 +1,56 @@
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@
+ VG_EXPORT int stream_renderer_transfer_read_iov(uint32_t handle, uint32_t ctx_id, uint32_t level,
+                                                 uint32_t stride, uint32_t layer_stride,
+                                                 struct stream_renderer_box* box, uint64_t offset,
+                                                 struct iovec* iov, int iovec_cnt) {
+     GFXSTREAM_TRACE_EVENT(GFXSTREAM_TRACE_STREAM_RENDERER_CATEGORY,
+                           "stream_renderer_transfer_read_iov()");
+-
+-    return sFrontend()->transferReadIov(handle, offset, box, iov, iovec_cnt);
++    const bool timingEnabled =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_NATIVE_TIMING") == "1";
++    const uint64_t transferStartUs = timingEnabled ? gfxstream::base::getHighResTimeUs() : 0;
++    if (timingEnabled) {
++        GFXSTREAM_INFO("Native timing transfer-read begin res=%u ctx=%u offset=%" PRIu64
++                       " iov=%d t_us=%" PRIu64,
++                       handle, ctx_id, offset, iovec_cnt, transferStartUs);
++    }
++    const int result = sFrontend()->transferReadIov(handle, offset, box, iov, iovec_cnt);
++    if (timingEnabled) {
++        GFXSTREAM_INFO("Native timing transfer-read end res=%u result=%d duration_us=%" PRIu64,
++                       handle, result, gfxstream::base::getHighResTimeUs() - transferStartUs);
++    }
++    return result;
+ }
+
+diff --git a/host/virtio_gpu_frontend.cpp b/host/virtio_gpu_frontend.cpp
+--- a/host/virtio_gpu_frontend.cpp
++++ b/host/virtio_gpu_frontend.cpp
+@@
+ void VirtioGpuFrontend::flushResource(uint32_t res_handle) {
++    static const bool timingEnabled =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_NATIVE_TIMING") == "1";
++    if (timingEnabled) {
++        GFXSTREAM_INFO("Native timing flushResource begin res=%u", res_handle);
++    }
+     auto taskId = mVirtioGpuTimelines->enqueueTask(VirtioGpuRingGlobal{});
+     FrameBuffer::getFB()->postWithCallback(res_handle,
+-                                           [this, taskId](std::shared_future<void> waitForGpu) {
++                                           [this, taskId, res_handle](std::shared_future<void> waitForGpu) {
+                                                waitForGpu.wait();
++                                               const uint64_t fenceDoneUs =
++                                                   gfxstream::base::getHighResTimeUs();
++                                               if (timingEnabled) {
++                                                   GFXSTREAM_INFO(
++                                                       "Native timing post fence-done res=%u t_us=%" PRIu64,
++                                                       res_handle, fenceDoneUs);
++                                               }
+                                                mVirtioGpuTimelines->notifyTaskCompletion(taskId);
+                                            });
++    if (timingEnabled) {
++        GFXSTREAM_INFO("Native timing flushResource queued res=%u", res_handle);
++    }
+ }

@@ -1,0 +1,12 @@
+--- a/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -3778,7 +3778,8 @@
+ GL_APICALL void  GL_APIENTRY glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLvoid* pixels){
+     GET_CTX();
+     SET_ERROR_IF(!(GLESv2Validate::pixelOp(format,type)),GL_INVALID_OPERATION);
+-    SET_ERROR_IF(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE, GL_INVALID_FRAMEBUFFER_OPERATION);
++    const GLenum readTarget = ctx->getMajorVersion() >= 3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER;
++    SET_ERROR_IF(glCheckFramebufferStatus(readTarget) != GL_FRAMEBUFFER_COMPLETE, GL_INVALID_FRAMEBUFFER_OPERATION);
+     if (ctx->isDefaultFBOBound(GL_READ_FRAMEBUFFER) &&
+         ctx->getDefaultFBOMultisamples()) {
+ 

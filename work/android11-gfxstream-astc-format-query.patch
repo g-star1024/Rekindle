@@ -1,0 +1,128 @@
+--- a/host/gl/glestranslator/common/include/common/texture_utils.h
++++ b/host/gl/glestranslator/common/include/common/texture_utils.h
+@@ -39,7 +39,7 @@
+ bool isS3tcFormat(GLenum internalformat);
+ bool isPaletteFormat(GLenum internalformat);
+ bool isRgtcFormat(GLenum internalformat);
+-int getCompressedFormats(int majorVersion, int* formats);
++int getCompressedFormats(const GLEScontext* ctx, int majorVersion, int* formats);
+ void doCompressedTexImage2D(GLEScontext* ctx, GLenum target, GLint level,
+                             GLenum internalformat, GLsizei width,
+                             GLsizei height, GLint border, GLsizei imageSize,
+--- a/host/gl/glestranslator/common/texture_utils.cpp
++++ b/host/gl/glestranslator/common/texture_utils.cpp
+@@ -64,9 +64,10 @@
+     EXPAND_MACRO(GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR, 12, 10, true) \
+     EXPAND_MACRO(GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR, 12, 12, true) \
+ 
+-int getCompressedFormats(int majorVersion, int* formats) {
+-    static constexpr size_t kCount = MAX_SUPPORTED_PALETTE + MAX_ETC_SUPPORTED + kASTCFormatsCount;
+-    int res = kCount;
++int getCompressedFormats(const GLEScontext* ctx, int majorVersion, int* formats) {
++    const bool hasAstc = ctx->getCaps()->hasAstcSupport || AstcCpuDecompressor::get().available();
++    int res = MAX_SUPPORTED_PALETTE + MAX_ETC_SUPPORTED;
++    if (hasAstc) res += kASTCFormatsCount;
+ 
+     if (majorVersion > 1) {
+         res -= MAX_SUPPORTED_PALETTE;
+@@ -107,7 +108,9 @@
+ #define ASTC_FORMAT(typeName, blockWidth, blockHeight, srgbValue) \
+         formats[i++] = typeName;
+ 
+-        ASTC_FORMATS_LIST(ASTC_FORMAT)
++        if (hasAstc) {
++            ASTC_FORMATS_LIST(ASTC_FORMAT)
++        }
+ #undef ASTC_FORMAT
+ 
+     }
+--- a/host/gl/glestranslator/gles_cm/gles_cm_imp.cpp
++++ b/host/gl/glestranslator/gles_cm/gles_cm_imp.cpp
+@@ -1068,14 +1068,14 @@
+         }
+         break;
+     case GL_NUM_COMPRESSED_TEXTURE_FORMATS:
+-        *params = (GLboolean)getCompressedFormats(1, NULL);
++        *params = (GLboolean)getCompressedFormats(ctx, 1, NULL);
+         break;
+     case GL_COMPRESSED_TEXTURE_FORMATS:
+         {
+-            int nparams = getCompressedFormats(1, NULL);
++            int nparams = getCompressedFormats(ctx, 1, NULL);
+             if (nparams>0) {
+                 int * iparams = new int[nparams];
+-                getCompressedFormats(1, iparams);
++                getCompressedFormats(ctx, 1, iparams);
+                 for (int i=0; i<nparams; i++) params[i] = (GLboolean)iparams[i];
+                 delete [] iparams;
+             }
+@@ -1166,15 +1166,15 @@
+         glGetFloatv(pname,&fParams[0]);
+         break;
+     case GL_NUM_COMPRESSED_TEXTURE_FORMATS:
+-        *params = I2X(getCompressedFormats(1, NULL));
++        *params = I2X(getCompressedFormats(ctx, 1, NULL));
+         return;
+         break;
+     case GL_COMPRESSED_TEXTURE_FORMATS:
+         {
+-            int nparams = getCompressedFormats(1, NULL);
++            int nparams = getCompressedFormats(ctx, 1, NULL);
+             if (nparams>0) {
+                 int * iparams = new int[nparams];
+-                getCompressedFormats(1, iparams);
++                getCompressedFormats(ctx, 1, iparams);
+                 for (int i=0; i<nparams; i++) params[i] = I2X(iparams[i]);
+                 delete [] iparams;
+             }
+@@ -1212,14 +1212,14 @@
+         *params = (GLfloat)i;
+         break;
+     case GL_NUM_COMPRESSED_TEXTURE_FORMATS:
+-        *params = (GLfloat)getCompressedFormats(1, NULL);
++        *params = (GLfloat)getCompressedFormats(ctx, 1, NULL);
+         break;
+     case GL_COMPRESSED_TEXTURE_FORMATS:
+         {
+-            int nparams = getCompressedFormats(1, NULL);
++            int nparams = getCompressedFormats(ctx, 1, NULL);
+             if (nparams > 0) {
+                 int* iparams = new int[nparams];
+-                getCompressedFormats(1, iparams);
++                getCompressedFormats(ctx, 1, iparams);
+                 for (int paramIndex = 0; paramIndex < nparams; paramIndex++) {
+                     params[paramIndex] = (GLfloat)iparams[paramIndex];
+                 }
+@@ -1272,10 +1272,10 @@
+         }
+         break;
+     case GL_NUM_COMPRESSED_TEXTURE_FORMATS:
+-        *params = getCompressedFormats(1, NULL);
++        *params = getCompressedFormats(ctx, 1, NULL);
+         break;
+     case GL_COMPRESSED_TEXTURE_FORMATS:
+-        getCompressedFormats(1, params);
++        getCompressedFormats(ctx, 1, params);
+         break;
+     case GL_MAX_CLIP_PLANES:
+         ctx->dispatcher().glGetIntegerv(pname,params);
+--- a/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -2270,14 +2270,14 @@
+         break;
+ 
+     case GL_NUM_COMPRESSED_TEXTURE_FORMATS:
+-        *params = (T)getCompressedFormats(2, NULL);
++        *params = (T)getCompressedFormats(ctx, 2, NULL);
+         break;
+     case GL_COMPRESSED_TEXTURE_FORMATS:
+         {
+-            int nparams = getCompressedFormats(2, NULL);
++            int nparams = getCompressedFormats(ctx, 2, NULL);
+             if (nparams > 0) {
+                 int* compressedFormats = new int[nparams];
+-                getCompressedFormats(2, compressedFormats);
++                getCompressedFormats(ctx, 2, compressedFormats);
+                 for (int paramIndex = 0; paramIndex < nparams; paramIndex++) {
+                     params[paramIndex] = (T)compressedFormats[paramIndex];
+                 }

@@ -1,0 +1,28 @@
+--- a/ui/metal-virtio-gpu.c
++++ b/ui/metal-virtio-gpu.c
+@@
+     uint32_t copied_gen;        /* the mode generation it was copied in */
++    uint32_t block_gen;         /* guest-published content generation */
++    bool have_block_gen;
+@@
+     const bool bql_try = (low_latency && !strcmp(low_latency, "1")) ||
+                          (getenv("REKINDLE_R11_METAL_BQL_TRYLOCK") &&
+                           !strcmp(getenv("REKINDLE_R11_METAL_BQL_TRYLOCK"), "1"));
++    const bool blockgen_skip = getenv("REKINDLE_R11_METAL_BLOCKGEN_SKIP") &&
++                               !strcmp(getenv("REKINDLE_R11_METAL_BLOCKGEN_SKIP"), "1");
+@@
+-    } else if (view.still < 6 || view.tick % 6 == 0) {
++    } else if (blockgen_skip && m.described && view.have_block_gen &&
++               m.block_gen == view.block_gen) {
++        /* The guest's screen block is the authoritative publication counter.
++         * When unchanged, avoid scanning the entire linear framebuffer. */
++        view.still++;
++    } else if (view.still < 6 || view.tick % 6 == 0) {
+@@
+             view.still++;
+         }
+     }
++    if (blockgen_skip && m.described) {
++        view.block_gen = m.block_gen;
++        view.have_block_gen = true;
++    }

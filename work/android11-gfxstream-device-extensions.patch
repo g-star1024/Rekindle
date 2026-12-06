@@ -1,0 +1,33 @@
+--- a/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
++++ b/src/gfxstream/guest/vulkan/gfxstream_vk_device.cpp
+@@ -15,6 +15,7 @@
+ #include "gfxstream_vk_private.h"
+ #include "util/detect_os.h"
+ #include "util/perf/cpu_trace.h"
++#include "vk_common_entrypoints.h"
+ #include "vk_sync_dummy.h"
+ #include "vk_util.h"
+ 
+@@ -440,20 +441,8 @@
+                                                          uint32_t* pPropertyCount,
+                                                          VkExtensionProperties* pProperties) {
+     MESA_TRACE_SCOPE("vkEnumerateDeviceExtensionProperties");
+-    (void)pLayerName;
+-    VK_FROM_HANDLE(vk_physical_device, pdevice, physicalDevice);
+-
+-    VK_OUTARRAY_MAKE_TYPED(VkExtensionProperties, out, pProperties, pPropertyCount);
+-
+-    for (int i = 0; i < VK_DEVICE_EXTENSION_COUNT; i++) {
+-        if (!pdevice->supported_extensions.extensions[i]) continue;
+-
+-        vk_outarray_append_typed(VkExtensionProperties, &out, prop) {
+-            *prop = vk_device_extensions[i];
+-        }
+-    }
+-
+-    return vk_outarray_status(&out);
++    return vk_common_EnumerateDeviceExtensionProperties(physicalDevice, pLayerName,
++                                                        pPropertyCount, pProperties);
+ }
+ 
+ static VkResult gfxstream_vk_queue_init(struct gfxstream_vk_device* dev,

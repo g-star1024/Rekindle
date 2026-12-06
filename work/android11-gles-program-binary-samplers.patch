@@ -1,0 +1,250 @@
+diff --git a/shared/OpenglCodecCommon/GLSharedGroup.h b/shared/OpenglCodecCommon/GLSharedGroup.h
+index bbee27a20a80fc70e0fb253cbc01fa4935b8c2a4..4cd1c90070826f0cf8553bd36ad3e56710683480 100755
+--- a/shared/OpenglCodecCommon/GLSharedGroup.h
++++ b/shared/OpenglCodecCommon/GLSharedGroup.h
+@@ -156,6 +156,15 @@ public:
+     void    detachShader(GLuint program, GLuint shader);
+     void    deleteProgramData(GLuint program);
+     void    setProgramIndexInfo(GLuint program, GLuint index, GLint base, GLint size, GLenum type, const char* name);
++    // The source shader may be absent when loading a binary in a fresh process.
++    void restoreBinaryUniform(GLuint program, GLuint index, GLint base, GLint size,
++                              GLenum type, bool external) {
++        android::AutoMutex lock(m_lock);
++        const auto it = m_programs.find(program);
++        if (it == m_programs.end()) return;
++        it->second->setIndexInfo(index, base, size, type);
++        if (external) it->second->setIndexFlags(index, ProgramData::INDEX_FLAG_SAMPLER_EXTERNAL);
++    }
+     GLenum  getProgramUniformType(GLuint program, GLint location);
+     GLint   getNextSamplerUniform(GLuint program, GLint index, GLint* val, GLenum* target) const;
+     bool    setSamplerUniform(GLuint program, GLint appLoc, GLint val, GLenum* target);
+diff --git a/system/GLESv2_enc/GL2Encoder.cpp b/system/GLESv2_enc/GL2Encoder.cpp
+index bafd1b6a2328f7518b08b038c9c751489a27ae74..2697251141d963db9b57fe068abe45ccdc9f9dd3 100755
+--- a/system/GLESv2_enc/GL2Encoder.cpp
++++ b/system/GLESv2_enc/GL2Encoder.cpp
+@@ -19,6 +19,9 @@
+ 
+ #include <string>
+ #include <map>
++#include <set>
++#include <type_traits>
++#include <stdint.h>
+ 
+ #include <assert.h>
+ #include <ctype.h>
+@@ -67,6 +70,35 @@ static GLubyte *gExtensionsString= (GLubyte *) "GL_OES_EGL_image_external ";
+         return ret; \
+     } \
+ 
++namespace {
++// The guest translates external samplers to sampler2D on the wire. A host
++// binary alone therefore cannot reconstruct the guest's texture bindings.
++constexpr GLenum kGuestBinaryFormat = 0x523131;
++constexpr uint32_t kGuestBinaryV1 = 0x31424752;
++struct BinaryHeader {
++    uint32_t signature, hostFormat, hostBytes, namesBytes;
++};
++static_assert(sizeof(BinaryHeader) == 16, "program binary header layout");
++
++// These generated entry points always use the encoder passed as 'self'.
++// Keeping the unmodified dispatch table avoids changing GL2Encoder's ABI.
++const gl2_encoder_context_t& wireDispatch() {
++    static const gl2_encoder_context_t table(nullptr, nullptr);
++    return table;
++}
++
++template<class T>
++bool guestBinaryFormat(GL2Encoder* ctx, GLenum pname, T* value) {
++    if (pname != GL_NUM_PROGRAM_BINARY_FORMATS && pname != GL_PROGRAM_BINARY_FORMATS)
++        return false;
++    GLint count = 0;
++    wireDispatch().glGetIntegerv(ctx, GL_NUM_PROGRAM_BINARY_FORMATS, &count);
++    if (pname == GL_NUM_PROGRAM_BINARY_FORMATS) *value = count > 0;
++    else if (count > 0) *value = std::is_same<T, GLboolean>::value ? GL_TRUE : static_cast<T>(kGuestBinaryFormat);
++    return true;
++}
++}
++
+ GL2Encoder::GL2Encoder(IOStream *stream, ChecksumCalculator *protocol)
+         : gl2_encoder_context_t(stream, protocol)
+ {
+@@ -283,6 +315,10 @@ GL2Encoder::GL2Encoder(IOStream *stream, ChecksumCalculator *protocol)
+ 
+     OVERRIDE_CUSTOM(glGetStringi);
+     OVERRIDE(glGetProgramBinary);
++    OVERRIDE_CUSTOM(glGetProgramiv);
++    OVERRIDE_CUSTOM(glProgramBinary);
++    this->glGetProgramBinaryOES = &s_glGetProgramBinary;
++    this->glProgramBinaryOES = &s_glProgramBinary;
+     OVERRIDE(glReadPixels);
+ 
+     OVERRIDE(glEnable);
+@@ -674,6 +710,7 @@ void GL2Encoder::s_glVertexAttribPointer(void *self, GLuint indx, GLint size, GL
+ void GL2Encoder::s_glGetIntegerv(void *self, GLenum param, GLint *ptr)
+ {
+     GL2Encoder *ctx = (GL2Encoder *) self;
++    if (guestBinaryFormat(ctx, param, ptr)) return;
+     GLClientState* state = ctx->m_state;
+ 
+     switch (param) {
+@@ -898,6 +935,7 @@ void GL2Encoder::s_glGetIntegerv(void *self, GLenum param, GLint *ptr)
+ void GL2Encoder::s_glGetFloatv(void *self, GLenum param, GLfloat *ptr)
+ {
+     GL2Encoder *ctx = (GL2Encoder *)self;
++    if (guestBinaryFormat(ctx, param, ptr)) return;
+     GLClientState* state = ctx->m_state;
+ 
+     switch (param) {
+@@ -962,6 +1000,7 @@ void GL2Encoder::s_glGetFloatv(void *self, GLenum param, GLfloat *ptr)
+ void GL2Encoder::s_glGetBooleanv(void *self, GLenum param, GLboolean *ptr)
+ {
+     GL2Encoder *ctx = (GL2Encoder *)self;
++    if (guestBinaryFormat(ctx, param, ptr)) return;
+     GLClientState* state = ctx->m_state;
+ 
+     switch (param) {
+@@ -4380,20 +4419,110 @@ const GLubyte* GL2Encoder::s_glGetStringi(void* self, GLenum name, GLuint index)
+     return retval;
+ }
+ 
+-void GL2Encoder::s_glGetProgramBinary(void* self, GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary) {
+-    GL2Encoder *ctx = (GL2Encoder *)self;
+-
+-    SET_ERROR_IF(!ctx->m_shared->isProgram(program), GL_INVALID_OPERATION);
+-
+-    GLint linkStatus = 0;
+-    ctx->glGetProgramiv(self, program, GL_LINK_STATUS, &linkStatus);
+-    GLint properLength = 0;
+-    ctx->glGetProgramiv(self, program, GL_PROGRAM_BINARY_LENGTH, &properLength);
++GLsizei GL2Encoder::binaryLayout(GLuint program, GLint* hostLength, std::string* names) {
++    wireDispatch().glGetProgramiv(this, program, GL_PROGRAM_BINARY_LENGTH, hostLength);
++    if (*hostLength <= 0) return 0;
++    GLint index = -1;
++    GLenum target;
++    std::vector<GLchar> name;
++    while ((index = m_shared->getNextSamplerUniform(program, index, nullptr, &target)) >= 0) {
++        if (target != GL_TEXTURE_EXTERNAL_OES) continue;
++        if (name.empty()) {
++            GLint capacity = 0;
++            wireDispatch().glGetProgramiv(this, program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &capacity);
++            if (capacity < 1) return 0;
++            name.resize(capacity);
++        }
++        GLsizei written = 0;
++        GLint size;
++        GLenum type;
++        glGetActiveUniform(this, program, index, name.size(), &written, &size, &type, name.data());
++        if (written < 1 || static_cast<size_t>(written) >= name.size()) return 0;
++        names->append(name.data(), written + 1);
++    }
++    uint64_t total = sizeof(BinaryHeader) + static_cast<uint64_t>(*hostLength) + names->size();
++    return total <= INT32_MAX ? static_cast<GLsizei>(total) : 0;
++}
+ 
+-    SET_ERROR_IF(!linkStatus, GL_INVALID_OPERATION);
+-    SET_ERROR_IF(bufSize < properLength, GL_INVALID_OPERATION);
++void GL2Encoder::s_glGetProgramiv(void* self, GLuint program, GLenum pname, GLint* value) {
++    GL2Encoder* ctx = static_cast<GL2Encoder*>(self);
++    if (pname != GL_PROGRAM_BINARY_LENGTH) {
++        wireDispatch().glGetProgramiv(ctx, program, pname, value);
++        return;
++    }
++    std::string names;
++    GLint hostLength = 0;
++    *value = ctx->binaryLayout(program, &hostLength, &names);
++}
+ 
+-    ctx->m_glGetProgramBinary_enc(ctx, program, bufSize, length, binaryFormat, binary);
++void GL2Encoder::s_glGetProgramBinary(void* self, GLuint program, GLsizei bufSize, GLsizei* length,
++                                     GLenum* binaryFormat, void* binary) {
++    GL2Encoder* ctx = static_cast<GL2Encoder*>(self);
++    SET_ERROR_IF(!ctx->m_shared->isProgram(program), GL_INVALID_OPERATION);
++    SET_ERROR_IF(bufSize < 0, GL_INVALID_VALUE);
++    GLint linked = 0;
++    wireDispatch().glGetProgramiv(ctx, program, GL_LINK_STATUS, &linked);
++    SET_ERROR_IF(!linked, GL_INVALID_OPERATION);
++    std::string names;
++    GLint hostLength = 0;
++    GLsizei needed = ctx->binaryLayout(program, &hostLength, &names);
++    SET_ERROR_IF(!needed || needed > bufSize, GL_INVALID_OPERATION);
++    auto* bytes = static_cast<uint8_t*>(binary);
++    GLsizei written = 0;
++    GLenum hostFormat = 0;
++    ctx->m_glGetProgramBinary_enc(ctx, program, hostLength, &written, &hostFormat,
++                                 bytes + sizeof(BinaryHeader));
++    SET_ERROR_IF(written < 1 || written > hostLength, GL_INVALID_OPERATION);
++    BinaryHeader header{kGuestBinaryV1, hostFormat, static_cast<uint32_t>(written),
++                        static_cast<uint32_t>(names.size())};
++    memcpy(bytes, &header, sizeof(header));
++    memcpy(bytes + sizeof(header) + written, names.data(), names.size());
++    if (length) *length = sizeof(header) + written + names.size();
++    *binaryFormat = kGuestBinaryFormat;
++}
++
++void GL2Encoder::s_glProgramBinary(void* self, GLuint program, GLenum binaryFormat,
++                                  const void* binary, GLsizei length) {
++    GL2Encoder* ctx = static_cast<GL2Encoder*>(self);
++    SET_ERROR_IF(!ctx->m_shared->isProgram(program), GL_INVALID_OPERATION);
++    SET_ERROR_IF(binaryFormat != kGuestBinaryFormat, GL_INVALID_ENUM);
++    SET_ERROR_IF(length < 0, GL_INVALID_VALUE);
++    SET_ERROR_IF(!binary || static_cast<size_t>(length) < sizeof(BinaryHeader), GL_INVALID_OPERATION);
++    BinaryHeader header;
++    memcpy(&header, binary, sizeof(header));
++    const size_t available = static_cast<size_t>(length) - sizeof(header);
++    SET_ERROR_IF(header.signature != kGuestBinaryV1 || !header.hostBytes || header.hostBytes > available ||
++                 header.namesBytes != available - header.hostBytes, GL_INVALID_OPERATION);
++    const auto* payload = static_cast<const uint8_t*>(binary) + sizeof(header);
++    const auto* cursor = reinterpret_cast<const char*>(payload + header.hostBytes);
++    const char* end = cursor + header.namesBytes;
++    std::set<std::string> external;
++    while (cursor < end) {
++        const char* nul = static_cast<const char*>(memchr(cursor, 0, end - cursor));
++        SET_ERROR_IF(!nul || nul == cursor, GL_INVALID_OPERATION);
++        external.emplace(cursor, nul);
++        cursor = nul + 1;
++    }
++    wireDispatch().glProgramBinary(ctx, program, header.hostFormat, payload, header.hostBytes);
++    GLint linked = 0;
++    wireDispatch().glGetProgramiv(ctx, program, GL_LINK_STATUS, &linked);
++    if (!linked) return;
++
++    GLint uniforms = 0, capacity = 0;
++    wireDispatch().glGetProgramiv(ctx, program, GL_ACTIVE_UNIFORMS, &uniforms);
++    ctx->m_shared->initProgramData(program, uniforms);
++    if (!uniforms) return;
++    wireDispatch().glGetProgramiv(ctx, program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &capacity);
++    SET_ERROR_IF(capacity < 1, GL_INVALID_OPERATION);
++    std::vector<GLchar> name(capacity);
++    for (GLint i = 0; i < uniforms; ++i) {
++        GLint size;
++        GLenum type;
++        ctx->glGetActiveUniform(ctx, program, i, capacity, nullptr, &size, &type, name.data());
++        const GLint loc = ctx->m_glGetUniformLocation_enc(ctx, program, name.data());
++        const bool isExternal = type == GL_SAMPLER_2D && external.count(name.data());
++        ctx->m_shared->restoreBinaryUniform(program, i, loc, size, type, isExternal);
++    }
+ }
+ 
+ void GL2Encoder::s_glReadPixels(void* self, GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLvoid* pixels) {
+@@ -4808,6 +4937,7 @@ void GL2Encoder::s_glGetInteger64i_v(void* self, GLenum target, GLuint index, GL
+ 
+ void GL2Encoder::s_glGetInteger64v(void* self, GLenum param, GLint64* val) {
+     GL2Encoder *ctx = (GL2Encoder *)self;
++    if (guestBinaryFormat(ctx, param, val)) return;
+     ctx->safe_glGetInteger64v(param, val);
+ }
+ 
+diff --git a/system/GLESv2_enc/GL2Encoder.h b/system/GLESv2_enc/GL2Encoder.h
+index 0ceb9deba3eef728b8c41a5f631b60b39eaa294d..37c251c1aca3f34f0d5ac50a26778688beec2822 100644
+--- a/system/GLESv2_enc/GL2Encoder.h
++++ b/system/GLESv2_enc/GL2Encoder.h
+@@ -584,6 +584,9 @@ private:
+ 
+     static const GLubyte* s_glGetStringi(void* self, GLenum name, GLuint index);
+ 
++    GLsizei binaryLayout(GLuint program, GLint* hostLength, std::string* names);
++    static void s_glGetProgramiv(void* self, GLuint program, GLenum pname, GLint* value);
++    static void s_glProgramBinary(void* self, GLuint program, GLenum format, const void* data, GLsizei length);
+     glGetProgramBinary_client_proc_t m_glGetProgramBinary_enc;
+     static void s_glGetProgramBinary(void* self, GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary);
+ 

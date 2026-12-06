@@ -1,0 +1,111 @@
+REKINDLE-R11: submit the async readback through FrameBuffer's GL worker
+
+The complete source-tree candidate now queues full-frame, non-YUV readbacks with
+FrameBuffer::readColorBufferAsync() and waits/swaps the completed buffer before
+exposing it to the guest.  This patch is kept as a review marker because the
+source tree itself lives in /private/tmp/r11-complete-src-20261123.
+
+Required implementation points in host/virtio_gpu_resource.cpp:
+
+1. After validating requiredSize/format/box, define asyncFullFrame only for
+   GFXSTREAM_R11_ASYNC_DROP_READBACK=1 and a full non-YUV box.
+2. Queue with:
+   mAsyncReadback->buffer.resize(requiredSize);
+   mAsyncReadback->future = FrameBuffer::getFB()->readColorBufferAsync(
+       mCreateArgs->handle, 0, 0, mCreateArgs->width, mCreateArgs->height,
+       *formatOpt, mAsyncReadback->buffer.data(), requiredSize);
+3. In the async branch, wait/get the future, swap only a complete buffer, then
+   queue the next readback.  Keep subregion and YUV transfers synchronous.
+4. Wait for a valid future in VirtioGpuResource destruction.
+
+The isolated validation is recorded in docs/Android11-gfxstream-Houdini-开发执行.md
+section 10.420.  It booted and ran the game but exposed EGL_BAD_MATCH and high
+CPU, so this candidate is not production-ready.
+
+Follow-up candidate (section 10.421): gate the wait with
+GFXSTREAM_R11_ASYNC_NONBLOCK=1.  Use future.wait_for(0); if not ready, return the
+last complete mLinear frame and do not enqueue another readback.  This reduced
+short-term CPU/input delay but a later screendump still exceeded its 3-second
+bound, so the flag remains candidate-only.
+
+Additional candidate (section 10.422): in host/vulkan/display_vk.cpp, gate the
+two post-completion futures behind GFXSTREAM_R11_ASYNC_POST_FENCE=1 and use
+std::launch::async only when enabled. This improved long-run QMP response but
+CPU/RSS still exceeded the formal baseline, so the switch remains disabled.
+
+Additional candidate (section 10.426): gate prefetch submission behind
+GFXSTREAM_R11_PREFETCH_GENERATION=1 and skip duplicate submissions when the
+ColorBuffer producer generation has not advanced. The isolated port 15609
+entered the game but regressed to ~919 ms input and ~591 ms screencap averages
+with binder address-space pressure; stop and keep the flag disabled.
+
+Follow-up (section 10.427): fixed a ready-future overwrite race by treating any
+valid future as owning the readback buffer until TransferRead consumes it. Port
+15610 still regressed to ~1340 ms input and ~710 ms screencap averages, so all
+async prefetch flags remain candidate-only.
+
+Readback evidence (sections 10.428-10.430): formal sampling places the hot path
+in ANGLE Metal FramebufferMtl::readPixelsImpl -> Texture::getBytes. Generation
+cache, native GL_PIXEL_PACK_BUFFER, and the ANGLE copy-texture-to-buffer feature
+override were each isolated and failed the input/scanout gate. The next real
+implementation must expose an asynchronous Metal shared-buffer/fence result to
+gfxstream; changing the outer linear-cache policy is insufficient.
+
+Additional candidate (section 10.436): DisplayVk now has a disabled-by-default
+GFXSTREAM_R11_DROP_STALE_PRESENT=1 path that returns immediately when all
+swapchain resources are fenced, and GFXSTREAM_R11_UNLOCK_READBACK=1 can release
+the FrameBuffer lock during readback. The backend rebuilt successfully. Port
+15559 drop-stale-present grew to ~10.1 GB RSS and became unresponsive; port
+15560 unlock-readback still could not complete an 8-second 1920x1080 screendump
+(~6.2 MB written, ~291% CPU, ~9.1 GB RSS). Neither candidate is deployed.
+
+Guest scanout evidence (section 10.437): an isolated Android 11 guest with the
+virtio-serial candidate and root rekindle-agent successfully mmaped /dev/dri/card0
+and read the 1920x1080 KMS framebuffer in ~0.9-1.9 ms, with dirty scanning in
+~1.6-2.7 ms, bypassing ANGLE readPixels entirely. RKFB banner negotiation worked,
+but the first 8.3 MB frame remained transfer/reassembly bound (~0.2 fps, ~1.58
+MB/s in the host probe). No default or formal runtime was changed; next work is
+bounded first-frame batching/shared-memory transport before any deployment.
+
+RKFB v3 candidate (section 10.438): add agent -compress-full and banner version 3
+for a single zlib packet when all tiles are dirty, while retaining the v1/v2 tile
+format for incremental frames. Swift RKFrameSource and hostbench decode the v3
+packet; a synthetic banner/two-frame protocol test passed. The candidate is not
+enabled in the desktop launcher or any QEMU instance.
+
+The desktop guest-agent command exposes the same candidate through
+REKINDLE_R11_RKFB_COMPRESS_FULL=1 (using 256x256 tiles); the default launch
+command remains unchanged.
+
+Reproducibility fix (section 10.439): the isolated launcher now accepts
+R11_STATE as a fallback alias for R11_PARTIAL_STATE, preventing accidental reuse
+of an old candidate state directory. This is a script-only change; formal
+Android 11 runtime and Android 9 remain untouched.
+
+RKFB v3 transport follow-up (section 10.440): full-frame compression now uses
+zlib.BestSpeed and flushes the payload in 32 KiB chunks. A raw TCP observer on
+an isolated Android 11 guest received the complete v3 header (dirty=40),
+8,249-byte compressed payload, and no protocol truncation. The candidate still
+showed roughly 9.5 GB QEMU RSS before shutdown and has not passed game-input or
+long-run gates; no formal runtime change was made.
+
+The hostbench probe now emits a final sample on EOF; a synthetic 64x64 v3 full
+frame decoded with one frame and zero gaps. This only improves diagnostics for
+static scenes and does not enable the candidate.
+
+Formal-library A/B (section 10.441) used the repository r11-patched dylibs and
+takeover snapshot disks. RSS was about 4.6 GB before the KMS agent and about
+8.0 GB after the first mapped frame; a `bad color buffer handle 40` was also
+seen, so the candidate was stopped. An opt-in MADV_DONTNEED experiment did not
+reduce RSS and was removed. Formal PID 74124 was not changed.
+
+After a temporary flat-disk experiment exhausted host space, the retained
+formal Android 11 QEMU exited on a later takeover-disk lock attempt. The
+temporary clone files were removed, about 18 GB was recovered, and the formal
+QEMU was relaunched from its original command; boot_completed=1 and the game
+Client is foreground. No Android 9 instance was started.
+
+Clean-formal probe (section 10.443): 8 QMP input round trips averaged 8.4 ms
+(max 26.1 ms). QMP screendump returned in 39.4 ms, but after 8 seconds the
+1920x1080 PPM was only 6,220,817 bytes. Input is not the dominant bottleneck;
+the synchronous image readback/frame completion path remains unresolved.

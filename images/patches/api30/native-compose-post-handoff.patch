@@ -1,0 +1,18 @@
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@
+     bool shouldPost = false;
+     if (needPost) {
++        // Stream-renderer guests have no subwindow/post callback, so compose
++        // otherwise never publishes m_lastPostedColorBuffer.  The isolated
++        // native Metal presenter consumes that handoff directly.
++        const bool r11NativeComposePost =
++            gfxstream::base::getEnvironmentVariable("REKINDLE_R11_METAL_NATIVE_COMPOSE_POST") == "1";
+ #ifdef CONFIG_AEMU
+         shouldPost = true;
+ #else
+         AutoLock lock(m_lock);
+-        shouldPost = (m_subWin != (EGLNativeWindowType)0) || !m_onPost.empty();
++        shouldPost = r11NativeComposePost || (m_subWin != (EGLNativeWindowType)0) ||
++                     !m_onPost.empty();
+ #endif

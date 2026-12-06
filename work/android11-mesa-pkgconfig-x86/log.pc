@@ -1,0 +1,6 @@
+prefix=/private/tmp/r11-mesa-sysroot-x86
+libdir=${prefix}/lib
+Name: log
+Description: Android 11 x86 liblog
+Version: 30
+Libs: -L${libdir} -llog

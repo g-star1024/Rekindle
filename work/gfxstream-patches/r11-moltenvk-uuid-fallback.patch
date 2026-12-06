@@ -1,0 +1,24 @@
+diff --git a/host/vulkan/vk_decoder_global_state.cpp b/host/vulkan/vk_decoder_global_state.cpp
+--- a/host/vulkan/vk_decoder_global_state.cpp
++++ b/host/vulkan/vk_decoder_global_state.cpp
+@@
+                                        getPhysdevProps2Func(physicalDevice, &propsWithId);
+
++                                       bool hasDeviceUuid = false;
++                                       for (uint8_t byte : idProps.deviceUUID) {
++                                           hasDeviceUuid |= byte != 0;
++                                       }
++                                       if (!hasDeviceUuid) {
++                                           // MoltenVK may expose portability devices without a
++                                           // stable UUID. Match the host-selected GPU by the
++                                           // stable vendor/device pair instead of dropping all
++                                           // devices from the guest enumeration.
++                                           const auto emulationProps =
++                                               m_vkEmulation->getPhysicalDeviceProperties();
++                                           return propsWithId.properties.vendorID !=
++                                                      emulationProps.vendorID ||
++                                                  propsWithId.properties.deviceID !=
++                                                      emulationProps.deviceID;
++                                       }
+                                        return memcmp(emulationPhysicalDeviceUuid.data(),
+                                                      idProps.deviceUUID, VK_UUID_SIZE) != 0;

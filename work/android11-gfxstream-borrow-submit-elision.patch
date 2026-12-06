@@ -1,0 +1,195 @@
+--- /tmp/gfxstream-src-MiHsRh/host/vulkan/display_vk.cpp	2026-11-20 01:41:37
++++ /tmp/r11-complete-src-20261123/host/vulkan/display_vk.cpp	2026-11-23 17:33:20
+@@ -196,7 +196,6 @@
+ 
+ DisplayVk::PostResult DisplayVk::post(const Post& postCmd) {
+     auto completedFuture = std::async(std::launch::deferred, [] {}).share();
+-    completedFuture.wait();
+ 
+     const auto* surface = getBoundSurface();
+     if (!surface) {
+@@ -235,17 +234,28 @@
+ 
+ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+     auto completedFuture = std::async(std::launch::deferred, [] {}).share();
+-    completedFuture.wait();
++    const bool timingEnabled =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_NATIVE_TIMING") == "1";
++    static uint64_t timingFrames = 0;
++    static uint64_t timingFenceWaitUs = 0;
++    static uint64_t timingPresentUs = 0;
++    uint64_t frameFenceWaitUs = 0;
+ 
+     // One for acquire, one for release.
+     size_t requiredResources = postCmd.layers.size() * 2;
+     std::vector<const ImageBorrowResource*> imageBorrowResources;
+     imageBorrowResources.reserve(requiredResources);
+ 
++    std::unordered_set<ImageBorrowResource*> selectedImageBorrowResources;
++    selectedImageBorrowResources.reserve(requiredResources);
+     for (size_t i = 0; i < requiredResources; i++) {
+         auto freeImageBorrowResource =
+             std::find_if(m_imageBorrowResources.begin(), m_imageBorrowResources.end(),
+-                         [this](const std::unique_ptr<ImageBorrowResource>& imageBorrowResource) {
++                         [this, &selectedImageBorrowResources](
++                             const std::unique_ptr<ImageBorrowResource>& imageBorrowResource) {
++                             if (selectedImageBorrowResources.count(imageBorrowResource.get())) {
++                                 return false;
++                             }
+                              VkResult fenceStatus = m_vk.vkGetFenceStatus(
+                                  m_vkDevice, imageBorrowResource->m_completeFence);
+                              if (fenceStatus == VK_SUCCESS) {
+@@ -258,22 +268,33 @@
+                              return false;
+                          });
+         if (freeImageBorrowResource == m_imageBorrowResources.end()) {
+-            freeImageBorrowResource = m_imageBorrowResources.begin();
++            freeImageBorrowResource = std::find_if(
++                m_imageBorrowResources.begin(), m_imageBorrowResources.end(),
++                [&selectedImageBorrowResources](
++                    const std::unique_ptr<ImageBorrowResource>& imageBorrowResource) {
++                    return !selectedImageBorrowResources.count(imageBorrowResource.get());
++                });
++            if (freeImageBorrowResource == m_imageBorrowResources.end()) {
++                GFXSTREAM_FATAL("DisplayVk ran out of image borrow resources.");
++            }
++            const uint64_t waitStartUs = gfxstream::base::getHighResTimeUs();
+             VK_CHECK(m_vk.vkWaitForFences(
+                 m_vkDevice, 1, &(*freeImageBorrowResource)->m_completeFence, VK_TRUE, UINT64_MAX));
++            frameFenceWaitUs += gfxstream::base::getHighResTimeUs() - waitStartUs;
+         }
+-        VK_CHECK(m_vk.vkResetFences(m_vkDevice, 1, &(*freeImageBorrowResource)->m_completeFence));
++        selectedImageBorrowResources.insert(freeImageBorrowResource->get());
+         imageBorrowResources.push_back(freeImageBorrowResource->get());
+     }
+     // We need to unconditionally acquire and release the image to satisfy the requiremment for the
+     // borrowed image.
+     struct ImageBorrower {
+-        ImageBorrower(const VulkanDispatch& vk, VkQueue queue,
++        ImageBorrower(const VulkanDispatch& vk, VkDevice device, VkQueue queue,
+                       std::shared_ptr<gfxstream::base::Lock> queueLock,
+                       uint32_t usedQueueFamilyIndex, const ColorBufferVkImageInfo& image,
+                       const ImageBorrowResource& acquireResource,
+                       const ImageBorrowResource& releaseResource, VkImageLayout layout)
+             : m_vk(vk),
++              m_vkDevice(device),
+               m_vkQueue(queue),
+               m_queueLock(queueLock),
+               m_releaseResource(releaseResource) {
+@@ -294,13 +315,21 @@
+                 &acquireLayoutTransitionBarriers, &releaseLayoutTransitionBarriers,
+                 &releaseQueueTransferBarriers);
+ 
++            m_hasAcquireWork = !acquireQueueTransferBarriers.empty() ||
++                               !acquireLayoutTransitionBarriers.empty();
++            m_hasReleaseWork = !releaseLayoutTransitionBarriers.empty() ||
++                               !releaseQueueTransferBarriers.empty();
++
+             // Record the acquire commands.
+             const VkCommandBufferBeginInfo acquireBeginInfo = {
+                 .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                 .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+             };
+-            VK_CHECK(
+-                m_vk.vkBeginCommandBuffer(acquireResource.m_vkCommandBuffer, &acquireBeginInfo));
++            if (m_hasAcquireWork) {
++                VK_CHECK(m_vk.vkResetFences(m_vkDevice, 1, &acquireResource.m_completeFence));
++                VK_CHECK(m_vk.vkBeginCommandBuffer(acquireResource.m_vkCommandBuffer,
++                                                   &acquireBeginInfo));
++            }
+             if (!acquireQueueTransferBarriers.empty()) {
+                 m_vk.vkCmdPipelineBarrier(
+                     acquireResource.m_vkCommandBuffer,
+@@ -322,15 +351,20 @@
+                     static_cast<uint32_t>(acquireLayoutTransitionBarriers.size()),
+                     acquireLayoutTransitionBarriers.data());
+             }
+-            VK_CHECK(m_vk.vkEndCommandBuffer(acquireResource.m_vkCommandBuffer));
++            if (m_hasAcquireWork) {
++                VK_CHECK(m_vk.vkEndCommandBuffer(acquireResource.m_vkCommandBuffer));
++            }
+ 
+             // Record the release commands.
+             const VkCommandBufferBeginInfo releaseBeginInfo = {
+                 .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                 .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+             };
+-            VK_CHECK(
+-                m_vk.vkBeginCommandBuffer(releaseResource.m_vkCommandBuffer, &releaseBeginInfo));
++            if (m_hasReleaseWork) {
++                VK_CHECK(m_vk.vkResetFences(m_vkDevice, 1, &releaseResource.m_completeFence));
++                VK_CHECK(m_vk.vkBeginCommandBuffer(releaseResource.m_vkCommandBuffer,
++                                                   &releaseBeginInfo));
++            }
+             if (!releaseLayoutTransitionBarriers.empty()) {
+                 VkPipelineStageFlags srcStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+                 if (layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+@@ -353,7 +387,9 @@
+                     static_cast<uint32_t>(releaseQueueTransferBarriers.size()),
+                     releaseQueueTransferBarriers.data());
+             }
+-            VK_CHECK(m_vk.vkEndCommandBuffer(releaseResource.m_vkCommandBuffer));
++            if (m_hasReleaseWork) {
++                VK_CHECK(m_vk.vkEndCommandBuffer(releaseResource.m_vkCommandBuffer));
++            }
+ 
+             VkSubmitInfo submitInfo = {
+                 .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+@@ -366,7 +402,7 @@
+                 .pSignalSemaphores = nullptr,
+             };
+             // Submit the acquire commands.
+-            {
++            if (m_hasAcquireWork) {
+                 gfxstream::base::AutoLock lock(*m_queueLock);
+                 VK_CHECK(
+                     m_vk.vkQueueSubmit(m_vkQueue, 1, &submitInfo, acquireResource.m_completeFence));
+@@ -374,10 +410,16 @@
+         }
+ 
+         const VulkanDispatch& m_vk;
++        const VkDevice m_vkDevice;
+         const VkQueue m_vkQueue;
+         std::shared_ptr<gfxstream::base::Lock> m_queueLock;
+         const ImageBorrowResource& m_releaseResource;
++        bool m_hasAcquireWork = false;
++        bool m_hasReleaseWork = false;
+         ~ImageBorrower() {
++            if (!m_hasReleaseWork) {
++                return;
++            }
+             VkSubmitInfo submitInfo = {
+                 .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                 .waitSemaphoreCount = 0,
+@@ -427,7 +469,8 @@
+                                        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ 
+         borrowers.emplace_back(std::make_unique<ImageBorrower>(
+-            m_vk, m_compositorVkQueue, m_compositorVkQueueLock, m_compositorQueueFamilyIndex,
++            m_vk, m_vkDevice, m_compositorVkQueue, m_compositorVkQueueLock,
++            m_compositorQueueFamilyIndex,
+             *sourceImageInfoVk, *imageBorrowResources[2 * i], *imageBorrowResources[2 * i + 1],
+             layout));
+     }
+@@ -824,9 +867,21 @@
+                                     .pSwapchains = &swapChain,
+                                     .pImageIndices = &imageIndex};
+     VkResult presentRes;
++    const uint64_t presentStartUs = timingEnabled ? gfxstream::base::getHighResTimeUs() : 0;
+     {
+         gfxstream::base::AutoLock lock(*m_swapChainVkQueueLock);
+         presentRes = m_vk.vkQueuePresentKHR(m_swapChainVkQueue, &presentInfo);
++    }
++    if (timingEnabled) {
++        timingFenceWaitUs += frameFenceWaitUs;
++        timingPresentUs += gfxstream::base::getHighResTimeUs() - presentStartUs;
++        ++timingFrames;
++        if ((timingFrames % 120) == 0) {
++            GFXSTREAM_INFO("Native timing frames=%llu avgFenceWaitUs=%llu avgPresentUs=%llu",
++                           static_cast<unsigned long long>(timingFrames),
++                           static_cast<unsigned long long>(timingFenceWaitUs / timingFrames),
++                           static_cast<unsigned long long>(timingPresentUs / timingFrames));
++        }
+     }
+     if (shouldRecreateSwapchain(presentRes)) {
+         postResourceFuture.wait();

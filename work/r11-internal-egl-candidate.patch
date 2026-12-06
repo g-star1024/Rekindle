@@ -1,0 +1,15 @@
+diff --git a/host/virtio_gpu_gfxstream_renderer.cpp b/host/virtio_gpu_gfxstream_renderer.cpp
+--- a/host/virtio_gpu_gfxstream_renderer.cpp
++++ b/host/virtio_gpu_gfxstream_renderer.cpp
+@@
+-    GFXSTREAM_SET_BOOL_FEATURE_ON_CONDITION(
+-        &features, EglOnEgl,
+-        rendererFlags & STREAM_RENDERER_FLAGS_USE_EGL_BIT ||
+-        gfxstream::base::getEnvironmentVariable("ANDROID_EGL_ON_EGL") == "1");
++    const bool forceInternalEgl =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_INTERNAL_EGL") == "1";
++    GFXSTREAM_SET_BOOL_FEATURE_ON_CONDITION(
++        &features, EglOnEgl,
++        !forceInternalEgl &&
++        (rendererFlags & STREAM_RENDERER_FLAGS_USE_EGL_BIT ||
++         gfxstream::base::getEnvironmentVariable("ANDROID_EGL_ON_EGL") == "1"));

@@ -1,0 +1,25 @@
+--- a/host/vulkan/display_vk.cpp
++++ b/host/vulkan/display_vk.cpp
+@@
+ bool shouldRecreateSwapchain(VkResult result) {
+@@
+ }
++
++// Candidate-only bounded wait for a busy borrowed-image fence. The default
++// remains UINT64_MAX; R11 uses a short timeout to avoid pinning scanout.
++uint64_t r11ImageBorrowWaitTimeoutNs() {
++    const char* value = std::getenv("REKINDLE_R11_IMAGE_BORROW_WAIT_MS");
++    if (!value || !*value) return UINT64_MAX;
++    char* end = nullptr;
++    const unsigned long long ms = std::strtoull(value, &end, 10);
++    if (end == value || *end != '\0' || ms == 0 || ms >= 60000) return UINT64_MAX;
++    return ms * 1000000ULL;
++}
+@@
+-            VK_CHECK(m_vk.vkWaitForFences(
+-                m_vkDevice, 1, &(*freeImageBorrowResource)->m_completeFence, VK_TRUE, UINT64_MAX));
++            const VkResult waitResult = m_vk.vkWaitForFences(
++                m_vkDevice, 1, &(*freeImageBorrowResource)->m_completeFence, VK_TRUE,
++                r11ImageBorrowWaitTimeoutNs());
++            if (waitResult == VK_TIMEOUT) return PostResult{false, std::move(completedFuture)};
++            VK_CHECK(waitResult);

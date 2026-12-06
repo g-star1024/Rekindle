@@ -1,0 +1,16 @@
+{
+  "adbdRootEnabled" : true,
+  "adbPort" : 15555,
+  "androidVersion" : "android11",
+  "appearance" : "system",
+  "audioEnabled" : true,
+  "cpuCores" : 8,
+  "deviceProfile" : "xiaomi12",
+  "displayHeight" : 1080,
+  "displayWidth" : 1920,
+  "dpi" : 240,
+  "frameRate" : 60,
+  "memoryMB" : 12288,
+  "themeColor" : "forest",
+  "wallpaper" : "custom"
+}

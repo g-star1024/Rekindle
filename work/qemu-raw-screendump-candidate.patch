@@ -1,0 +1,7 @@
+REKINDLE-R11: candidate-only raw x8r8g8b8 screendump
+
+When REKINDLE_R11_RAW_PPM=1, the isolated QEMU ppm_save path writes the
+existing x8r8g8b8 pixman image as tightly packed 4-byte rows instead of doing
+the 3-byte P6 conversion. The desktop frame source swizzles B,G,R,X to RGBA
+under the same opt-in variable. Formal Android 11 remains on P6 until the
+candidate passes game-scene correctness, input, CPU, and soak gates.

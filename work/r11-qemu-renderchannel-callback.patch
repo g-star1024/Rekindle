@@ -1,0 +1,38 @@
+Candidate-only bridge for the isolated Android 11 A/B.  It is not applied to
+the formal QEMU or desktop client.
+
+--- a/ffi/src/lib.rs
++++ b/ffi/src/lib.rs
+@@
++type R11ResponseReadyCallback = extern "C" fn(u32, *mut c_void);
++extern "C" {
++    fn r11_gfxstream_set_response_ready_callback(
++        callback: Option<R11ResponseReadyCallback>, opaque: *mut c_void);
++}
++#[no_mangle]
++pub extern "C" fn r11_gfxstream_set_response_ready_callback_ffi(
++    callback: Option<R11ResponseReadyCallback>, opaque: *mut c_void) {
++    unsafe { r11_gfxstream_set_response_ready_callback(callback, opaque) }
++}
+
+--- a/hw/display/virtio-gpu-rutabaga.c
++++ b/hw/display/virtio-gpu-rutabaga.c
+@@
++typedef void (*r11_response_ready_callback)(uint32_t, void *);
++extern void r11_gfxstream_set_response_ready_callback_ffi(
++    r11_response_ready_callback callback, void *opaque);
++static void virtio_gpu_r11_response_ready(uint32_t context_id, void *opaque) {
++    VirtIOGPU *g = opaque; (void)context_id;
++    if (g && g->ctrl_bh) qemu_bh_schedule(g->ctrl_bh);
++}
+@@
++    virtio_gpu_device_realize(qdev, errp);
++    if (!*errp)
++        r11_gfxstream_set_response_ready_callback_ffi(
++            virtio_gpu_r11_response_ready, gpudev);
+
+The callback bridge removes the QEMU link failure caused by the backend symbol
+being exported from `libgfxstream_backend.dylib` rather than the Rust FFI
+library.  It still requires a separate asynchronous transfer state machine;
+the A/B with this bridge alone remained above 145% CPU and ADB `CNXN` timed
+out, so this patch must not be deployed.

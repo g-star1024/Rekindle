@@ -1,0 +1,15 @@
+--- a/system/GLESv2_enc/GL2Encoder.cpp
++++ b/system/GLESv2_enc/GL2Encoder.cpp
+@@ -2110,6 +2110,12 @@
+ {
+     GL2Encoder *ctx = (GL2Encoder*)self;
+     GLint hostLoc = location;
++    // For one integer, both public setters have identical semantics. The
++    // scalar setter also mirrors the external-vs-2D binding on the host.
++    if (count == 1 && v) {
++        s_glUniform1i(self, location, v[0]);
++        return;
++    }
+     ctx->m_glUniform1iv_enc(self, hostLoc, count, v);
+ }
+ 

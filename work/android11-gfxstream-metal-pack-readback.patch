@@ -1,0 +1,209 @@
+--- /dev/null
++++ b/host/gl/glestranslator/common/include/common/color_buffer_readback.h
+@@ -0,0 +1,23 @@
++#pragma once
++
++#include <cstddef>
++
++namespace gfxstream::host::gl {
++
++// Mark only the compositor's synchronous read into a sized CPU buffer.
++// The translator may implement that read using the native driver's pack buffer.
++inline thread_local size_t colorBufferReadbackBytes = 0;
++
++class ScopedColorBufferReadback {
++public:
++    explicit ScopedColorBufferReadback(size_t bytes) : previous(colorBufferReadbackBytes) {
++        colorBufferReadbackBytes = bytes;
++    }
++    ~ScopedColorBufferReadback() { colorBufferReadbackBytes = previous; }
++    ScopedColorBufferReadback(const ScopedColorBufferReadback&) = delete;
++    ScopedColorBufferReadback& operator=(const ScopedColorBufferReadback&) = delete;
++private:
++    size_t previous;
++};
++
++}  // namespace gfxstream::host::gl
+--- a/host/gl/color_buffer_gl.cpp
++++ b/host/gl/color_buffer_gl.cpp
+@@ -20,6 +20,9 @@
+ #include <string.h>
+ 
+ #include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include "common/color_buffer_readback.h"
+ #include <glm/gtc/type_ptr.hpp>
+ 
+ #include "OpenGLESDispatch/DispatchTables.h"
+@@ -569,8 +572,37 @@
+     s_gles2.glPixelStorei(GL_PACK_ALIGNMENT, 1);
+ 
+     if (isReadbackToFormatSupported(pixelFormat)) {
++        static const bool usePackReadback = [] {
++            const char* value = std::getenv("GFXSTREAM_R11_PACK_READBACK");
++            return value && std::strcmp(value, "1") == 0;
++        }();
++        // Array buffers are available to the ES2 helper. The native ES3
++        // driver can bind its underlying object to the pack target for this read.
++        const bool compatible = pixels && width > 0 && height > 0 &&
++            uint64_t(width) * uint64_t(height) * 4 == sizeNeeded &&
++            sizeNeeded >= 1024 * 1024 && sizeNeeded <= 64 * 1024 * 1024 &&
++            (formatParams.pixelDataComponents == GL_RGBA || formatParams.pixelDataComponents == GL_BGRA_EXT) &&
++            formatParams.pixelDataType == GL_UNSIGNED_BYTE;
++        const GLuint staging = usePackReadback && compatible ? m_helper->getReadbackBuffer() : 0;
++        GLint previousArray = 0;
++        GLint capacity = 0;
++        if (staging) {
++            s_gles2.glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousArray);
++            s_gles2.glBindBuffer(GL_ARRAY_BUFFER, staging);
++            GLint actual = 0;
++            s_gles2.glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &actual);
++            if (GLuint(actual) == staging) {
++                s_gles2.glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &capacity);
++                if (capacity < GLint(sizeNeeded)) {
++                    s_gles2.glBufferData(GL_ARRAY_BUFFER, sizeNeeded, nullptr, GL_STREAM_DRAW);
++                    s_gles2.glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &capacity);
++                }
++            }
++        }
++        ScopedColorBufferReadback readback(staging && capacity >= GLint(sizeNeeded) ? sizeNeeded : 0);
+         s_gles2.glReadPixels(x, y, width, height, formatParams.pixelDataComponents,
+                              formatParams.pixelDataType, pixels);
++        if (staging) s_gles2.glBindBuffer(GL_ARRAY_BUFFER, previousArray);
+     } else {
+         // Software readback. All GL drivers support RGBA readback. We try our best here to
+         // support conversions from RGBA to some commonly requested formats.
+--- a/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -37,6 +37,8 @@
+ #include "gles_v2_context.h"
+ #include "gles_v2_validate.h"
+ #include "common/framebuffer_data.h"
++#include "common/color_buffer_readback.h"
++#include <cstring>
+ #include "common/gl_utils.h"
+ #include "common/saveable_texture.h"
+ #include "common/texture_data.h"
+@@ -3754,6 +3756,50 @@
+     }
+ }
+ 
++// Use the native driver's capabilities here: the private compositor context
++// may expose ES2 while its underlying ANGLE Metal context supports ES3.
++static bool readColorBufferViaPackBuffer(GLEScontext* ctx, GLint x, GLint y, GLsizei width,
++                                          GLsizei height, GLenum format, GLenum type, void* dst) {
++    size_t bytes = gfxstream::host::gl::colorBufferReadbackBytes;
++    if (bytes < 1024 * 1024 || !dst || width <= 0 || height <= 0 ||
++        uint64_t(width) * uint64_t(height) * 4 != bytes ||
++        (format != GL_RGBA && format != GL_BGRA_EXT) || type != GL_UNSIGNED_BYTE) {
++        return false;
++    }
++
++    auto& gl = ctx->dispatcher();
++    const char* version = reinterpret_cast<const char*>(gl.glGetString(GL_VERSION));
++    if (!version || std::strncmp(version, "OpenGL ES 3.", 12) != 0) return false;
++    if (GLenum previous = gl.glGetError(); previous != GL_NO_ERROR) {
++        if (ctx->getGLerror() == GL_NO_ERROR) ctx->setGLerror(previous);
++        return false;
++    }
++    for (GLenum state : {GL_PIXEL_PACK_BUFFER_BINDING, GL_PACK_ROW_LENGTH,
++                          GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS}) {
++        GLint value = 0;
++        gl.glGetIntegerv(state, &value);
++        if (value != 0) return false;
++    }
++    GLint buffer = 0;
++    gl.glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
++    if (!buffer) return false;
++    gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, GLuint(buffer));
++    bool copied = false;
++    if (gl.glGetError() == GL_NO_ERROR) {
++        gl.glReadPixels(x, y, width, height, format, type, nullptr);
++        if (gl.glGetError() == GL_NO_ERROR) {
++            const void* mapped = gl.glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, bytes, GL_MAP_READ_BIT);
++            if (mapped) {
++                std::memcpy(dst, mapped, bytes);
++                copied = gl.glUnmapBuffer(GL_PIXEL_PACK_BUFFER) == GL_TRUE;
++            }
++        }
++    }
++    gl.glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    const GLenum stagingError = gl.glGetError();
++    return copied && stagingError == GL_NO_ERROR;
++}
++
+ static void s_doReadPixels(GLEScontext* ctx, GLint x, GLint y, GLsizei width, GLsizei height,
+                            GLenum format, GLenum type, GLvoid* pixels) {
+     if (!isGles2Gles() && type == GL_HALF_FLOAT_OES) {
+@@ -3772,7 +3818,9 @@
+         return;
+     }
+ 
+-    ctx->dispatcher().glReadPixels(x, y, width, height, format, type, pixels);
++    if (!readColorBufferViaPackBuffer(ctx, x, y, width, height, format, type, pixels)) {
++        ctx->dispatcher().glReadPixels(x, y, width, height, format, type, pixels);
++    }
+ }
+ 
+ GL_APICALL void  GL_APIENTRY glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLvoid* pixels){
+--- a/host/gl/context_helper.h
++++ b/host/gl/context_helper.h
+@@ -28,6 +28,8 @@
+     virtual bool setupContext() = 0;
+     virtual void teardownContext() = 0;
+     virtual bool isBound() const = 0;
++    // Caller holds this context bound throughout the synchronous read.
++    virtual unsigned int getReadbackBuffer() { return 0; }
+ };
+ 
+ // Helper class to use a ContextHelper for some set of operations.
+--- a/host/gl/display_surface_gl.cpp
++++ b/host/gl/display_surface_gl.cpp
+@@ -13,6 +13,7 @@
+ // limitations under the License.
+ 
+ #include "display_surface_gl.h"
++#include "OpenGLESDispatch/DispatchTables.h"
+ 
+ #include <stdio.h>
+ 
+@@ -70,6 +71,10 @@
+     }
+ 
+     ~DisplaySurfaceGlContextHelper() override {
++        if (mReadbackBuffer && mOwnerThread.load(std::memory_order_relaxed) == std::thread::id() && setupContext()) {
++            s_gles2.glDeleteBuffers(1, &mReadbackBuffer);
++            teardownContext();
++        }
+         const std::thread::id owner = mOwnerThread.load(std::memory_order_relaxed);
+         if (owner != std::thread::id()) {
+             GFXSTREAM_ERROR("DisplaySurfaceGlContextHelper context=%p destroyed while still bound.",
+@@ -82,6 +87,11 @@
+                 releaseOwnership();
+             }
+         }
++    }
++
++    unsigned int getReadbackBuffer() override {
++        if (!mReadbackBuffer) s_gles2.glGenBuffers(1, &mReadbackBuffer);
++        return mReadbackBuffer;
+     }
+ 
+     bool setupContext() override {
+@@ -186,6 +196,7 @@
+     }
+ 
+   private:
++    GLuint mReadbackBuffer = 0;
+     void releaseOwnership() { mOwnerThread.store(std::thread::id(), std::memory_order_relaxed); }
+ 
+     EGLDisplay mDisplay = EGL_NO_DISPLAY;
+@@ -269,6 +280,7 @@
+       mContextHelper(new DisplaySurfaceGlContextHelper(display, surface, context)) {}
+ 
+ DisplaySurfaceGl::~DisplaySurfaceGl() {
++    mContextHelper.reset();
+     if (mDisplay != EGL_NO_DISPLAY) {
+         if (mSurface) {
+             s_egl.eglDestroySurface(mDisplay, mSurface);

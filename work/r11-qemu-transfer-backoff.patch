@@ -1,0 +1,6 @@
+Candidate extension for the isolated Android 11 QEMU only.  On a transient
+TransferFromHost EAGAIN, retain the command's deferred state and increase its
+retry exponent (50 ms, 100 ms, 200 ms, ... capped at 800 ms).  The global
+retry timer schedules the next BH pass; successful completion resets the
+exponent.  This is intentionally separate from the 1 ms timer patch and is
+not deployed to the formal backend.

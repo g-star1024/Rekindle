@@ -1,0 +1,38 @@
+--- a/compositor/DrmDisplayCompositor.cpp
++++ b/compositor/DrmDisplayCompositor.cpp
+@@ -35,6 +35,7 @@
+ #include "drm/DrmPlane.h"
+ #include "utils/autolock.h"
+ #include "utils/log.h"
++#include "utils/properties.h"
+ 
+ namespace android {
+
+@@ -694,6 +694,12 @@ void DrmDisplayCompositor::FlattenWorker() {
+       AutoLock lock(&lock_, __func__);
+       if (!IsFlatteningNeeded()) {
+         if (flattening_state_ != FlatteningState::kClientDone) {
+-          ALOGV("Flattening is not needed");
++          // This path runs for every refresh on the virtio-gpu guest. Keep
++          // the diagnostic available, but do not turn it into per-frame
++          // log I/O unless explicitly requested for an isolated run.
++          char rekindle_trace[PROPERTY_VALUE_MAX];
++          if (property_get("debug.rekindle.hwc.trace", rekindle_trace, "0") > 0 &&
++              rekindle_trace[0] == '1')
++            ALOGV("Flattening is not needed");
+           SetFlattening(FlatteningState::kNotNeeded);
+         }
+@@ -731,6 +737,10 @@ void DrmDisplayCompositor::FlattenWorker() {
+   lock.Unlock();
+   int ret = FlattenActiveComposition();
+-  ALOGV("scene flattening triggered for display %d at timestamp %" PRIu64
+-        " result = %d \n",
+-        display, timestamp, ret);
++  char rekindle_trace[PROPERTY_VALUE_MAX];
++  if (property_get("debug.rekindle.hwc.trace", rekindle_trace, "0") > 0 &&
++      rekindle_trace[0] == '1') {
++    ALOGV("scene flattening triggered for display %d at timestamp %" PRIu64
++          " result = %d \n",
++          display, timestamp, ret);
++  }
+ }

@@ -1,0 +1,12 @@
+# Load the patched API 30 HWC from the writable system overlay before core services.
+on early-boot
+    mount none /system/etc/rekindle/hwcomposer.drm_minigbm.so /vendor/lib64/hw/hwcomposer.drm_minigbm.so bind
+
+# Candidate-only noise gate.  The game emits very high-volume shader/stat
+# diagnostics; keeping these tags at WARN avoids logd contention on the
+# render/input path without changing rendering behavior.  Formal images are
+# not modified unless this rc is explicitly injected into an isolated image.
+on boot
+    setprop log.tag.RENDER WARN
+    setprop log.tag.QHStatAgent_QHFile WARN
+    setprop log.tag.QHStatAgent WARN

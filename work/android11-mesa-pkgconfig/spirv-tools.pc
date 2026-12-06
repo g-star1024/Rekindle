@@ -1,0 +1,9 @@
+prefix=/tmp/r11-spirv-build
+libdir=${prefix}/source
+includedir=/tmp/SPIRV-Tools-vulkan-sdk-1.4.363.0/include
+
+Name: spirv-tools
+Description: Android x86_64 SPIRV-Tools for Rekindle Mesa guest builds
+Version: 2026.4.1
+Libs: -L${libdir} -L${libdir}/opt -L${libdir}/link -lSPIRV-Tools-opt -lSPIRV-Tools -lSPIRV-Tools-link
+Cflags: -I${includedir} -I/tmp/SPIRV-Headers-496543121ce6419f23d6fa5d7194ba66c36212d2/include

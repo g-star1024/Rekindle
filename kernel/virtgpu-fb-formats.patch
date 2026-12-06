@@ -1,0 +1,69 @@
+REKINDLE-BS1: virtio-gpu framebuffer 像素格式扩展（黑屏根治）
+
+根因链（2026-10-28 闭合）:
+  Android UI buffer HAL_PIXEL_FORMAT_RGBA_8888/RGBX_8888
+  → minigbm cross_domain gralloc handle 存 DRM_FORMAT_ABGR8888/XBGR8888
+  → drm-hwcomposer AddFB2
+  → virtio_gpu_user_framebuffer_create() 白名单仅 HOST_XRGB8888/HOST_ARGB8888
+  → -ENOENT(-2) → hwc import -EINVAL(-22) → present NoResources → 黑屏
+
+补丁三处联动:
+  1. virtgpu_display.c: fb_create 白名单扩 ABGR8888/XBGR8888
+  2. virtgpu_plane.c:  primary plane 格式表扩 ABGR8888/XBGR8888
+     (drm_atomic_helper_check_plane_state → drm_plane_check_pixel_format
+      会按 plane 格式表二次校验，不扩则 atomic commit -EINVAL)
+  3. virtgpu_plane.c:  virtio_gpu_translate_format 补映射
+     ABGR8888 → VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM(67)
+     XBGR8888 → VIRTIO_GPU_FORMAT_R8G8B8X8_UNORM(68)
+     (virtio_gpu_cmd_set_scanout_blob 携带 fb 格式给 host；
+      default 分支 format=0 会 WARN_ON 且 host 收到非法格式)
+
+host 侧兼容性已核实（QEMU 11.1 /tmp/qemu-src）:
+  virtio-gpu-pixman.h virtio_gpu_get_pixman_format:
+    R8G8B8A8_UNORM → PIXMAN_BE_r8g8b8a8  (LE 内存 R,G,B,A，与 guest ABGR8888 一致)
+    R8G8B8X8_UNORM → PIXMAN_BE_r8g8b8x8
+  virtio-gpu.c virtio_gpu_scanout_blob_to_fb 经 pixman 映射处理 blob scanout 格式。
+
+--- a/drivers/gpu/drm/virtio/virtgpu_display.c
++++ b/drivers/gpu/drm/virtio/virtgpu_display.c
+@@ -301,8 +301,13 @@ virtio_gpu_user_framebuffer_create(struct drm_device *dev,
+ 	struct virtio_gpu_framebuffer *virtio_gpu_fb;
+ 	int ret;
+ 
++	/* REKINDLE-BS1: 扩展 Android UI 标准格式（RGBA_8888→ABGR8888、
++	 * RGBX_8888→XBGR8888）。上游白名单仅 HOST_XRGB8888/HOST_ARGB8888，
++	 * drm-hwcomposer import 被拒 -ENOENT 导致 present NoResources 黑屏 */
+ 	if (mode_cmd->pixel_format != DRM_FORMAT_HOST_XRGB8888 &&
+-	    mode_cmd->pixel_format != DRM_FORMAT_HOST_ARGB8888)
++	    mode_cmd->pixel_format != DRM_FORMAT_HOST_ARGB8888 &&
++	    mode_cmd->pixel_format != DRM_FORMAT_ABGR8888 &&
++	    mode_cmd->pixel_format != DRM_FORMAT_XBGR8888)
+ 		return ERR_PTR(-ENOENT);
+ 
+ 	/* lookup object associated with res handle */
+--- a/drivers/gpu/drm/virtio/virtgpu_plane.c
++++ b/drivers/gpu/drm/virtio/virtgpu_plane.c
+@@ -32,6 +32,9 @@
+ 
+ static const uint32_t virtio_gpu_formats[] = {
+ 	DRM_FORMAT_HOST_XRGB8888,
++	/* REKINDLE-BS1: Android UI 标准格式，否则 atomic check 二次拦截 */
++	DRM_FORMAT_ABGR8888,
++	DRM_FORMAT_XBGR8888,
+ };
+ 
+ static const uint32_t virtio_gpu_cursor_formats[] = {
+@@ -56,6 +59,13 @@ uint32_t virtio_gpu_translate_format(uint32_t drm_fourcc)
+ 	case DRM_FORMAT_BGRA8888:
+ 		format = VIRTIO_GPU_FORMAT_A8R8G8B8_UNORM;
+ 		break;
++	/* REKINDLE-BS1: set_scanout_blob 携带给 host，须补映射防 WARN_ON+0 */
++	case DRM_FORMAT_ABGR8888:
++		format = VIRTIO_GPU_FORMAT_R8G8B8A8_UNORM;
++		break;
++	case DRM_FORMAT_XBGR8888:
++		format = VIRTIO_GPU_FORMAT_R8G8B8X8_UNORM;
++		break;
+ 	default:
+ 		/*
+ 		 * This should not happen, we handle everything listed

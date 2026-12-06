@@ -1,0 +1,17 @@
+--- a/compositor/DrmDisplayCompositor.cpp
++++ b/compositor/DrmDisplayCompositor.cpp
+@@ -739,6 +739,18 @@ void DrmDisplayCompositor::Vsync(int display, int64_t timestamp) {
+   lock.Unlock();
+   int ret = FlattenActiveComposition();
++  // On virtio-gpu guests there is no writeback connector, so the flatten
++  // request commonly returns -EALREADY. Keep a bounded cadence instead of
++  // retrying the same path on every vsync; opt in only for an isolated A/B.
++  if (ret == -EALREADY) {
++    char cadence[PROPERTY_VALUE_MAX];
++    if (property_get("debug.rekindle.hwc.flatten_cadence", cadence, "0") > 0 &&
++        cadence[0] == '1') {
++      AutoLock relock(&lock_, __func__);
++      flatten_countdown_ = FLATTEN_COUNTDOWN_INIT;
++    }
++  }
+   char rekindle_trace[PROPERTY_VALUE_MAX];

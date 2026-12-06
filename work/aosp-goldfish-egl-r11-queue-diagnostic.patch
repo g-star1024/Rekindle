@@ -1,0 +1,46 @@
+diff --git a/system/egl/egl.cpp b/system/egl/egl.cpp
+--- a/system/egl/egl.cpp
++++ b/system/egl/egl.cpp
+@@
+ #include <GLES3/gl31.h>
++#include <time.h>
+@@
+             if (0 == (surface_type & EGL_SWAP_BEHAVIOR_PRESERVED_BIT)) {
++#if defined(REKINDLE_R11_GUEST_EGL_ACCEPT_SWAP_BEHAVIOR)
++                ALOGW("R11 accepting EGL_BUFFER_PRESERVED on config without PRESERVED_BIT");
++#else
+                 setErrorReturn(EGL_BAD_MATCH, EGL_FALSE);
++#endif
+             }
+@@
+ EGLBoolean egl_window_surface_t::swapBuffers()
+ {
++#if defined(REKINDLE_R11_GUEST_EGL_TIMING)
++    struct timespec r11SwapStart;
++    clock_gettime(CLOCK_MONOTONIC, &r11SwapStart);
++#endif
+@@
+     nativeWindow->queueBuffer(nativeWindow, buffer, presentFenceFd);
++#if defined(REKINDLE_R11_GUEST_EGL_TIMING)
++    struct timespec r11QueueDone;
++    clock_gettime(CLOCK_MONOTONIC, &r11QueueDone);
++#endif
+@@
+     if (nativeWindow->dequeueBuffer(nativeWindow, &buffer, &acquireFenceFd)) {
+         buffer = NULL;
+         setErrorReturn(EGL_BAD_SURFACE, EGL_FALSE);
+     }
++#if defined(REKINDLE_R11_GUEST_EGL_TIMING)
++    struct timespec r11DequeueDone;
++    clock_gettime(CLOCK_MONOTONIC, &r11DequeueDone);
++    const long long r11QueueUs =
++        (r11QueueDone.tv_sec - r11SwapStart.tv_sec) * 1000000LL +
++        (r11QueueDone.tv_nsec - r11SwapStart.tv_nsec) / 1000LL;
++    const long long r11DequeueUs =
++        (r11DequeueDone.tv_sec - r11QueueDone.tv_sec) * 1000000LL +
++        (r11DequeueDone.tv_nsec - r11QueueDone.tv_nsec) / 1000LL;
++    if (r11QueueUs > 50000 || r11DequeueUs > 50000) {
++        ALOGW("R11 guest eglSwapBuffers queue_us=%lld dequeue_us=%lld", r11QueueUs,
++              r11DequeueUs);
++    }
++#endif

@@ -1,0 +1,9 @@
+Android 11 isolated candidate, port 15591, 2026-11-25
+backend: /private/tmp/r11-async-fixed-lib/libgfxstream_backend.dylib
+flags: GFXSTREAM_R11_NATIVE_TIMING=1, R11_READBACK_PREFETCH=1
+sample: 23,818 transfer-read completions, 38 resource ids
+all transfer-read duration: median 29 us, p95 650 us, max 414,764 us
+color-buffer first readback: 17-44 ms for 8,294,400 bytes (1920x1080 RGBA)
+after prefetch/cache: recurring full-frame transfer calls are mostly 0.9-1.2 ms guest IOV copies
+long-tail examples: resource 6 414,764 us; resource 91 218,493 us; resource 99 125,275 us
+gate: diagnostic only; candidate scanout showed Pixel is starting and was not promoted

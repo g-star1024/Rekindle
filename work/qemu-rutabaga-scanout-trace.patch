@@ -1,0 +1,57 @@
+diff --git a/hw/display/virtio-gpu-rutabaga.c b/hw/display/virtio-gpu-rutabaga.c
+index a054f81..c0b6554 100644
+--- a/hw/display/virtio-gpu-rutabaga.c
++++ b/hw/display/virtio-gpu-rutabaga.c
+@@ -5,6 +5,9 @@
+ #include "qemu/error-report.h"
+ #include "qemu/iov.h"
+ #include "trace.h"
++
++#include <inttypes.h>
++#include <stdio.h>
+ #include "hw/virtio/virtio.h"
+ #include "hw/virtio/virtio-gpu.h"
+ #include "hw/virtio/virtio-gpu-pixman.h"
+@@ -243,6 +246,9 @@ rutabaga_cmd_resource_flush(VirtIOGPU *g, struct virtio_gpu_ctrl_command *cmd)
+     struct iovec transfer_iovec;
+     struct virtio_gpu_resource_flush rf;
+     bool found = false;
++    const bool r11_scanout_trace = g_getenv("REKINDLE_R11_QEMU_SCANOUT_TRACE") &&
++                                   g_strcmp0(g_getenv("REKINDLE_R11_QEMU_SCANOUT_TRACE"), "1") == 0;
++    gint64 r11_flush_start_us = r11_scanout_trace ? g_get_monotonic_time() : 0;
+ 
+     VirtIOGPUBase *vb = VIRTIO_GPU_BASE(g);
+     VirtIOGPURutabaga *vr = VIRTIO_GPU_RUTABAGA(g);
+@@ -266,6 +272,9 @@ rutabaga_cmd_resource_flush(VirtIOGPU *g, struct virtio_gpu_ctrl_command *cmd)
+     }
+ 
+     if (!found) {
++        if (r11_scanout_trace) {
++            fprintf(stderr, "R11 qemu scanout flush resource=%" PRIu32 " no-scanout\\n", rf.resource_id);
++        }
+         return;
+     }
+@@ -282,7 +291,23 @@ rutabaga_cmd_resource_flush(VirtIOGPU *g, struct virtio_gpu_ctrl_command *cmd)
+     result = rutabaga_resource_transfer_read(vr->rutabaga, 0,
+                                              rf.resource_id, &transfer,
+                                              &transfer_iovec);
+-    CHECK(!result, cmd);
++    if (result) {
++        if (r11_scanout_trace) {
++            fprintf(stderr,
++                    "R11 qemu scanout flush resource=%" PRIu32 " transfer_rc=%" PRId32 " transfer_us=%" PRId64 " FAILED\\n",
++                    rf.resource_id, result,
++                    g_get_monotonic_time() - r11_flush_start_us);
++        }
++        cmd->error = VIRTIO_GPU_RESP_ERR_UNSPEC;
++        return;
++    }
++    if (r11_scanout_trace) {
++        const gint64 transfer_done_us = g_get_monotonic_time();
++        fprintf(stderr,
++                "R11 qemu scanout flush resource=%" PRIu32 " rect=%" PRIu32 "x%" PRIu32 "+%" PRIu32 "+%" PRIu32 " transfer_rc=%" PRId32 " transfer_us=%" PRId64 "\\n",
++                rf.resource_id, rf.r.width, rf.r.height, rf.r.x, rf.r.y,
++                result, transfer_done_us - r11_flush_start_us);
++    }
+     qemu_console_update_full(scanout->con);
+ }

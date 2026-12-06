@@ -1,0 +1,13 @@
+Candidate-only patch for the Android 11 guest gfxstream readback path.
+
+Applied in /private/tmp/r11-complete-src-20261123:
+- add per-stream m_transferBufferSize (default 1 MiB, cap 4 MiB);
+- read GFXSTREAM_R11_TRANSFER_CHUNK_MB once when the stream is constructed;
+- size the single virtio resource and both transfer loops from that value;
+- retain the wait-before-read and wait-before-reuse ordering unchanged.
+
+The patch is intentionally not deployed to the formal instance. It reduces
+the number of transferFromHost ioctls for large GL read maps without removing
+the completion fence or introducing a second in-flight buffer. The Android
+guest library build artifacts are not present in this checkout, so runtime
+validation requires a guest AOSP/Soong build before any deployment.

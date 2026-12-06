@@ -1,0 +1,21 @@
+--- a/ui/metal-virtio-gpu.c
++++ b/ui/metal-virtio-gpu.c
+@@
+             if (!bql_trylock()) {
++                gint64 budget_us = 0;
++                const char *budget = getenv("REKINDLE_R11_METAL_FB_TRYLOCK_BUDGET_US");
++                if (budget && *budget) {
++                    budget_us = (gint64)strtoll(budget, NULL, 10);
++                    if (budget_us < 0) budget_us = 0;
++                }
++                const gint64 deadline = g_get_monotonic_time() + budget_us;
++                while (budget_us > 0 && g_get_monotonic_time() < deadline &&
++                       !bql_trylock()) g_usleep(50);
++                if (bql_locked()) {
++                    locked = true;
++                } else {
+                 const char *skip = getenv("REKINDLE_R11_METAL_FB_TRYLOCK_SKIP");
+@@
+                 return 0;
++                }
+             }

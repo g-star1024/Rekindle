@@ -1,0 +1,72 @@
+diff --git a/hw/display/virtio-gpu.c b/hw/display/virtio-gpu.c
+--- a/hw/display/virtio-gpu.c
++++ b/hw/display/virtio-gpu.c
+@@
+ void virtio_gpu_process_cmdq(VirtIOGPU *g)
+ {
+     struct virtio_gpu_ctrl_command *cmd;
+     VirtIOGPUClass *vgc = VIRTIO_GPU_GET_CLASS(g);
++    const char *budget_env = g_getenv("REKINDLE_R11_QEMU_CMD_BUDGET_US");
++    const gint64 budget_us = budget_env && *budget_env
++        ? (gint64)g_ascii_strtoll(budget_env, NULL, 10) : 0;
++    const gint64 budget_deadline = budget_us > 0
++        ? g_get_monotonic_time() + budget_us : 0;
++    bool budget_exhausted = false;
+@@
+     while (!QTAILQ_EMPTY(&g->cmdq)) {
+         cmd = QTAILQ_FIRST(&g->cmdq);
++        if (budget_deadline && g_get_monotonic_time() >= budget_deadline) {
++            budget_exhausted = true;
++            break;
++        }
+@@
+     g->processing_cmdq = false;
++    if (budget_exhausted && !QTAILQ_EMPTY(&g->cmdq)) {
++        qemu_bh_schedule(g->ctrl_bh);
++    }
+ }
+
+diff --git a/hw/display/virtio-gpu-rutabaga.c b/hw/display/virtio-gpu-rutabaga.c
+--- a/hw/display/virtio-gpu-rutabaga.c
++++ b/hw/display/virtio-gpu-rutabaga.c
+@@
+-    transfer_iovec.iov_base = pixman_image_get_data(res->image);
+-    transfer_iovec.iov_len = res->width * res->height * 4;
++    const bool r11_partial_readback =
++        g_getenv("REKINDLE_R11_QEMU_PARTIAL_READBACK") &&
++        g_strcmp0(g_getenv("REKINDLE_R11_QEMU_PARTIAL_READBACK"), "1") == 0 &&
++        rf.r.width > 0 && rf.r.height > 0 && rf.r.x < res->width &&
++        rf.r.y < res->height && rf.r.width <= res->width - rf.r.x &&
++        rf.r.height <= res->height - rf.r.y;
++    g_autofree uint8_t *r11_partial_pixels = NULL;
++    if (r11_partial_readback) {
++        transfer.x = rf.r.x;
++        transfer.y = rf.r.y;
++        transfer.w = rf.r.width;
++        transfer.h = rf.r.height;
++        r11_partial_pixels = g_malloc_n((size_t)transfer.w * transfer.h, 4);
++        transfer_iovec.iov_base = r11_partial_pixels;
++        transfer_iovec.iov_len = (size_t)transfer.w * transfer.h * 4;
++    } else {
++        transfer_iovec.iov_base = pixman_image_get_data(res->image);
++        transfer_iovec.iov_len = (size_t)res->width * res->height * 4;
++    }
+@@
++    if (r11_partial_readback) {
++        uint8_t *dst = (uint8_t *)pixman_image_get_data(res->image);
++        const uint32_t stride = pixman_image_get_stride(res->image);
++        const size_t row_bytes = (size_t)transfer.w * 4;
++        for (uint32_t row = 0; row < transfer.h; ++row) {
++            memcpy(dst + (size_t)(transfer.y + row) * stride + (size_t)transfer.x * 4,
++                   r11_partial_pixels + (size_t)row * row_bytes, row_bytes);
++        }
++    }
+@@
+-    qemu_console_update_full(scanout->con);
++    if (r11_partial_readback) {
++        qemu_console_update(scanout->con, transfer.x, transfer.y,
++                            transfer.w, transfer.h);
++    } else {
++        qemu_console_update_full(scanout->con);
++    }
+ }

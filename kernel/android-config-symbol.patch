@@ -1,0 +1,23 @@
+--- a/drivers/android/Kconfig
++++ b/drivers/android/Kconfig
+@@ -1,4 +1,12 @@
+ # SPDX-License-Identifier: GPL-2.0
+-menu "Android"
++menuconfig ANDROID
++	bool "Android drivers"
++	default n
++	help
++	  Enable Android-specific kernel drivers, including Binder IPC.
++	  Android VINTF compatibility matrices use this symbol to identify
++	  kernels built with the Android driver set enabled.
++
++if ANDROID
+ 
+ config ANDROID_BINDER_IPC
+@@ -47,5 +55,5 @@
+ 	  Binder selftest checks the allocation and free of binder buffers
+ 	  exhaustively with combinations of various buffer sizes and
+ 	  alignments.
+ 
+-endmenu
++endif # ANDROID

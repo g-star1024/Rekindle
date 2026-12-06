@@ -1,0 +1,23 @@
+--- a/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -1925,13 +1925,17 @@
+ 
+     // Don't overstate how many non-nullterminator characters
+     // we are returning.
+-    int strlenForGuest = std::min((int)(bufsize - 1), (int)guestVarName.size());
++    const GLsizei strlenForGuest = bufsize > 0
++        ? static_cast<GLsizei>(std::min<size_t>(bufsize - 1, guestVarName.size()))
++        : 0;
+ 
+     if (length) *length = strlenForGuest;
+     if (size) *size = hostSize;
+     if (type) *type = hostType;
+-    // use the guest's bufsize, but don't run over.
+-    if (name) memcpy(name, guestVarName.data(), strlenForGuest + 1);
++    if (name && bufsize > 0) {
++        memcpy(name, guestVarName.data(), strlenForGuest);
++        name[strlenForGuest] = 0;
++    }
+ }
+ 
+ GL_APICALL void  GL_APIENTRY glGetActiveAttrib(GLuint program, GLuint index, GLsizei bufsize, GLsizei* length, GLint* size, GLenum* type, GLchar* name){

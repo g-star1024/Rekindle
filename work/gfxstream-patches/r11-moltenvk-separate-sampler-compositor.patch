@@ -1,0 +1,8 @@
+Candidate-only source patch for the MoltenVK compositor descriptor mismatch.
+
+Apply to the complete gfxstream source tree, then regenerate compositor shader headers:
+
+  glslangValidator -V host/vulkan/compositor.frag -o /tmp/compositor.frag.spv
+  glslangValidator -V host/vulkan/compositor.vert -o /tmp/compositor.vert.spv
+
+The patch changes the compositor from a combined image sampler at binding 0 plus UBO at binding 1 to sampled image binding 0, explicit sampler binding 1, and UBO binding 2. Both image and sampler descriptors are written explicitly. This is the source-level compatibility candidate for the MoltenVK/SPIRV-Cross argument-buffer base-type failure observed on the AMD Metal backend; the runtime A/B also requires `MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS=0`. Keep this patch isolated until ADB, scanout, input, CPU, and stability gates pass.

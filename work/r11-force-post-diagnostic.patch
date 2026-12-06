@@ -1,0 +1,6 @@
+# Candidate-only diagnostic (not deployed):
+# GFXSTREAM_R11_FORCE_POST_ON_TRANSFER_READ=1 calls FrameBuffer::postWithCallback
+# before COLOR_BUFFER transfer-read.  The purpose is to test whether missing
+# guest RESOURCE_FLUSH is the reason host QMP scanout remains stale while ADB
+# shows the updated framebuffer.  The 15599 test did not promote the game frame;
+# keep this knob disabled by default and do not use it as a production fix.

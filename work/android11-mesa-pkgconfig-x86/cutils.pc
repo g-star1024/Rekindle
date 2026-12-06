@@ -1,0 +1,8 @@
+prefix=/private/tmp/r11-mesa-sysroot-x86
+libdir=${prefix}/lib
+includedir=${prefix}/include
+Name: cutils
+Description: Android 11 x86 libcutils
+Version: 30
+Libs: -L${libdir} -lcutils
+Cflags: -I${includedir} -I/tmp/r11-mesa-sysroot/include

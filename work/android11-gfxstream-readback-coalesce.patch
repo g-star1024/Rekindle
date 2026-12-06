@@ -1,0 +1,69 @@
+--- /tmp/gfxstream-src-MiHsRh/host/virtio_gpu_resource.h	2026-11-20 01:41:37
++++ /tmp/r11-complete-src-20261123/host/virtio_gpu_resource.h	2026-11-23 18:50:44
+@@ -150,6 +150,11 @@
+     std::optional<struct stream_renderer_create_blob> mCreateBlobArgs;
+     std::vector<struct iovec> mIovs;
+     std::vector<char> mLinear;
++    // Optional scanout readback coalescing.  This is disabled by default and
++    // only used by isolated Android 11 A/B runs; it reuses the most recent
++    // full-frame read for a very short window to avoid duplicate Metal
++    // getBytes() calls when SurfaceFlinger submits the same buffer repeatedly.
++    uint64_t mLastColorBufferReadUs = 0;
+     std::shared_ptr<VirtioGpuPipe> mHostPipe; // Snapshot/restore handled by context
+     std::optional<VirtioGpuContextId> mLatestAttachedContext;
+     std::unordered_set<VirtioGpuContextId> mAttachedToContexts;
+@@ -172,4 +177,4 @@
+ };
+ 
+ }  // namespace host
+-}  // namespace gfxstream
+\ No newline at end of file
++}  // namespace gfxstream
+--- /tmp/gfxstream-src-MiHsRh/host/virtio_gpu_resource.cpp	2026-11-20 03:15:18
++++ /tmp/r11-complete-src-20261123/host/virtio_gpu_resource.cpp	2026-11-23 18:51:33
+@@ -17,9 +17,11 @@
+ #include <drm/drm_fourcc.h>
+ 
+ #include <cinttypes>
++#include <cstdlib>
+ #include <limits>
+ 
+ #include "frame_buffer.h"
++#include "gfxstream/system/System.h"
+ #include "virtio_gpu_format_utils.h"
+ 
+ namespace gfxstream {
+@@ -748,6 +750,24 @@
+         GFXSTREAM_ERROR("mLinear is too small! size: %zu, required: %zu", mLinear.size(),
+                         requiredSize);
+         return -EINVAL;
++    }
++
++    // SurfaceFlinger can issue duplicate full-frame transfers while waiting
++    // for a present fence.  Avoid repeating the expensive Metal texture
++    // readback during a short, opt-in coalescing window. The default remains
++    // zero, preserving the original freshness semantics.
++    const std::string coalesceWindow =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_READBACK_COALESCE_MS");
++    if (!coalesceWindow.empty()) {
++        char* end = nullptr;
++        const unsigned long windowMs = std::strtoul(coalesceWindow.c_str(), &end, 10);
++        if (end != coalesceWindow.c_str() && *end == '\0' && windowMs > 0) {
++            const uint64_t nowUs = gfxstream::base::getHighResTimeUs();
++            if (mLastColorBufferReadUs != 0 &&
++                nowUs - mLastColorBufferReadUs < windowMs * 1000ULL) {
++                return 0;
++            }
++        }
+     }
+ 
+     // We always xfer the whole thing again from GL
+@@ -761,6 +781,8 @@
+                                               mCreateArgs->height, format, mLinear.data(),
+                                               mLinear.size());
+     }
++
++    mLastColorBufferReadUs = gfxstream::base::getHighResTimeUs();
+ 
+     return 0;
+ }

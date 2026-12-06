@@ -1,0 +1,7 @@
+Candidate-only source change from `/tmp/r11-complete-src-20261123`:
+
+1. Add `std::vector<size_t> mIovEnds` beside `mIovs`.
+2. Clear/reserve/fill `mIovEnds` in `AttachIov`; clear it in `DetachIov`.
+3. In `TransferWithIov`, when the passed vector is the resource's own `mIovs`, use `std::lower_bound(mIovEnds, start)` to initialize `iovIndex` and `iovOffset` before the existing copy loop.
+
+This is a behavior-preserving candidate optimization for repeated tiny metadata reads. It is not enabled in the formal backend.

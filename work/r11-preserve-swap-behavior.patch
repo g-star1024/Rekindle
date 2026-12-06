@@ -1,0 +1,9 @@
+REKINDLE-R11: candidate-only preserved swap behavior diagnostic
+
+Target: host/gl/emulated_egl_config.cpp in the complete gfxstream source tree.
+
+When GFXSTREAM_R11_PRESERVE_SWAP_BEHAVIOR=1, advertise the preserved-swap bit
+on guest EGL configs so EGL_BUFFER_PRESERVED does not return EGL_BAD_MATCH.
+The formal Android 11 environment leaves this unset. This candidate was tested
+and rejected because it removed the EGL warning but left the game stuck on its
+startup screen.

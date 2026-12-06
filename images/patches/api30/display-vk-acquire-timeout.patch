@@ -1,0 +1,28 @@
+--- a/host/vulkan/display_vk.cpp
++++ b/host/vulkan/display_vk.cpp
+@@
+ #include <algorithm>
++#include <cstdlib>
+ #include <glm/glm.hpp>
+@@
+-    VkResult acquireRes =
+-        m_vk.vkAcquireNextImageKHR(m_vkDevice, m_swapChainStateVk->getSwapChain(), UINT64_MAX,
+-                                   imageReadySem, VK_NULL_HANDLE, &imageIndex);
++    // Candidate-only bounded acquire. The default remains UINT64_MAX; the
++    // isolated R11 profile can prevent one stalled scanout fence from pinning
++    // the post worker for seconds.
++    uint64_t acquireTimeoutNs = UINT64_MAX;
++    const char* acquireTimeoutMs = std::getenv("REKINDLE_R11_VK_ACQUIRE_TIMEOUT_MS");
++    if (acquireTimeoutMs && *acquireTimeoutMs) {
++        char* end = nullptr;
++        const unsigned long long ms = std::strtoull(acquireTimeoutMs, &end, 10);
++        if (end != acquireTimeoutMs && *end == '\\0' && ms > 0 && ms < 60000) {
++            acquireTimeoutNs = ms * 1000000ULL;
++        }
++    }
++    VkResult acquireRes = m_vk.vkAcquireNextImageKHR(
++        m_vkDevice, m_swapChainStateVk->getSwapChain(), acquireTimeoutNs, imageReadySem,
++        VK_NULL_HANDLE, &imageIndex);
++    if (acquireRes == VK_TIMEOUT) {
++        return PostResult{false, std::move(completedFuture)};
++    }

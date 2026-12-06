@@ -1,0 +1,24 @@
+diff --git a/ffi/src/lib.rs b/ffi/src/lib.rs
+--- a/ffi/src/lib.rs
++++ b/ffi/src/lib.rs
+@@
+ use libc::EINVAL;
+ use libc::ESRCH;
++use rutabaga_gfx::RutabagaError;
+@@
+ fn return_result<T>(result: RutabagaResult<T>) -> i32 {
+     if let Err(e) = result {
+         log_error(e.to_string());
++        // Preserve renderer/component errno values across the C ABI.  The
++        // gfxstream backend uses EAGAIN (35) for a response that has not yet
++        // reached the RenderChannel; collapsing it to -EINVAL makes QEMU
++        // treat a transient fence/readback miss as a permanent stale-resource
++        // error and defeats its isolated requeue path.
++        if let RutabagaError::ComponentError(code) = e {
++            return code;
++        }
+         -EINVAL
+     } else {
+         NO_ERROR
+     }
+ }

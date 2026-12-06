@@ -1,0 +1,75 @@
+--- /tmp/gfxstream-src-MiHsRh/host/vulkan/display_vk.cpp	2026-11-20 01:41:37
++++ /tmp/r11-complete-src-20261123/host/vulkan/display_vk.cpp	2026-11-23 17:21:32
+@@ -196,7 +196,6 @@
+ 
+ DisplayVk::PostResult DisplayVk::post(const Post& postCmd) {
+     auto completedFuture = std::async(std::launch::deferred, [] {}).share();
+-    completedFuture.wait();
+ 
+     const auto* surface = getBoundSurface();
+     if (!surface) {
+@@ -235,7 +234,12 @@
+ 
+ DisplayVk::PostResult DisplayVk::postImpl(const Post& postCmd) {
+     auto completedFuture = std::async(std::launch::deferred, [] {}).share();
+-    completedFuture.wait();
++    const bool timingEnabled =
++        gfxstream::base::getEnvironmentVariable("GFXSTREAM_R11_NATIVE_TIMING") == "1";
++    static uint64_t timingFrames = 0;
++    static uint64_t timingFenceWaitUs = 0;
++    static uint64_t timingPresentUs = 0;
++    uint64_t frameFenceWaitUs = 0;
+ 
+     // One for acquire, one for release.
+     size_t requiredResources = postCmd.layers.size() * 2;
+@@ -259,8 +263,10 @@
+                          });
+         if (freeImageBorrowResource == m_imageBorrowResources.end()) {
+             freeImageBorrowResource = m_imageBorrowResources.begin();
++            const uint64_t waitStartUs = gfxstream::base::getHighResTimeUs();
+             VK_CHECK(m_vk.vkWaitForFences(
+                 m_vkDevice, 1, &(*freeImageBorrowResource)->m_completeFence, VK_TRUE, UINT64_MAX));
++            frameFenceWaitUs += gfxstream::base::getHighResTimeUs() - waitStartUs;
+         }
+         VK_CHECK(m_vk.vkResetFences(m_vkDevice, 1, &(*freeImageBorrowResource)->m_completeFence));
+         imageBorrowResources.push_back(freeImageBorrowResource->get());
+@@ -824,10 +830,22 @@
+                                     .pSwapchains = &swapChain,
+                                     .pImageIndices = &imageIndex};
+     VkResult presentRes;
++    const uint64_t presentStartUs = timingEnabled ? gfxstream::base::getHighResTimeUs() : 0;
+     {
+         gfxstream::base::AutoLock lock(*m_swapChainVkQueueLock);
+         presentRes = m_vk.vkQueuePresentKHR(m_swapChainVkQueue, &presentInfo);
+     }
++    if (timingEnabled) {
++        timingFenceWaitUs += frameFenceWaitUs;
++        timingPresentUs += gfxstream::base::getHighResTimeUs() - presentStartUs;
++        ++timingFrames;
++        if ((timingFrames % 120) == 0) {
++            GFXSTREAM_INFO("Native timing frames=%llu avgFenceWaitUs=%llu avgPresentUs=%llu",
++                           static_cast<unsigned long long>(timingFrames),
++                           static_cast<unsigned long long>(timingFenceWaitUs / timingFrames),
++                           static_cast<unsigned long long>(timingPresentUs / timingFrames));
++        }
++    }
+     if (shouldRecreateSwapchain(presentRes)) {
+         postResourceFuture.wait();
+         return PostResult{false, std::shared_future<void>()};
+--- /tmp/gfxstream-src-MiHsRh/host/vulkan/post_worker_vk.cpp	2026-11-20 01:41:37
++++ /tmp/r11-complete-src-20261123/host/vulkan/post_worker_vk.cpp	2026-11-23 17:21:39
+@@ -50,7 +50,6 @@
+ std::shared_future<void> PostWorkerVk::postImpl(
+     IColorBuffer* cb, const std::optional<std::array<float, 16>>& colorTransform) {
+     std::shared_future<void> completedFuture = std::async(std::launch::deferred, [] {}).share();
+-    completedFuture.wait();
+ 
+     if (!m_displayVk) {
+         GFXSTREAM_FATAL("PostWorker missing DisplayVk.");
+@@ -217,4 +216,4 @@
+ 
+ }  // namespace vk
+ }  // namespace host
+-}  // namespace gfxstream
+\ No newline at end of file
++}  // namespace gfxstream

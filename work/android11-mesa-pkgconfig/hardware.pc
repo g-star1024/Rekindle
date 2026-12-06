@@ -1,0 +1,9 @@
+prefix=/tmp/r11-mesa-sysroot
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: hardware
+Description: Android 11 libhardware for Rekindle Mesa guest builds
+Version: 30
+Libs: -L${libdir} -lhardware
+Cflags: -I${includedir}
