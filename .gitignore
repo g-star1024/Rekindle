@@ -1,0 +1,41 @@
+# 系统与运行时产物
+.DS_Store
+*.sock
+*.pid
+*.log
+images/m0-boot-ts
+
+# 大文件：客系统镜像与磁盘（不入库，用 SHA256 在校验记录中锚定）
+images/*.iso
+images/*.qcow2
+images/*.img
+# make-disks.sh 可再生产物（staging 解包目录与 disks 成品盘）
+images/staging/
+images/disks/
+images/m1-boot-ts
+# Android 11 local runtime overlays and generated boot images.
+images/runtime/
+images/android11/overlays/
+images/android11/state/
+images/**/*.img
+images/**/*.qcow2
+
+# 第三方工具链二进制（adb 等，按供应链审查记录从官方源获取，不入库）
+tools/
+
+# SPM 构建产物
+app/.build/
+
+# agent 编译产物（源码入库，二进制可再生产）
+agent/rekindle-agent
+agent/hostbench-bin
+
+# Local kernel image and helper binaries.
+kernel/bzImage*
+scripts/vtouch/vtouch
+scripts/vtouch/vtouch2
+*.pyc
+__pycache__/
+
+# W14 打包产物（make-app.sh 可再生，不入库）
+dist/
